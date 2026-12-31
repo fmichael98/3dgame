@@ -22,20 +22,20 @@ pub const CROUCHED: f32 = 1.2;
 /// How far the eyes are below the top of the head.
 const BROW: f32 = 0.12;
 /// Metres per second, walking with a gun ready.
-pub const WALK: f32 = 4.4;
+pub const WALK: f32 = 4.8;
 /// Sprinting.
-pub const SPRINT: f32 = 7.0;
+pub const SPRINT: f32 = 8.2;
 /// Crouched.
 pub const CREEP: f32 = 2.2;
 /// How much of the pace is left while aiming.
 const AIMING_PACE: f32 = 0.6;
 /// Speed at the start of a slide.
-const SLIDE: f32 = 8.4;
+const SLIDE: f32 = 9.6;
 /// How long a slide lasts, and what of the speed is left at its end.
 const SLIDE_TIME: Ticks = Ticks::from_centis(65);
 const SLIDE_END: f32 = 3.0;
 /// Below this speed a sprint is not one yet, and nobody slides.
-const SLIDE_FROM: f32 = 5.6;
+const SLIDE_FROM: f32 = 6.4;
 /// How quickly the legs change the speed, in m/s².
 const GRIP: f32 = 45.0;
 /// The same in the air.
@@ -43,6 +43,10 @@ const AIR_GRIP: f32 = 7.0;
 /// Speed upwards of a jump, and gravity: about 85 cm high.
 const JUMP: f32 = 4.7;
 const GRAVITY: f32 = 13.0;
+/// Holding the jump pushes upwards this hard, for this long: a leap twice
+/// as high, over a parapet or onto a low wall.
+const BOOST: f32 = 16.5;
+const BOOST_TIME: Ticks = Ticks::from_centis(20);
 /// How quickly one gets down and up, in metres per second.
 const BEND: f32 = 4.5;
 /// How quickly the eyes catch up with the feet after a step (per second).
@@ -55,6 +59,10 @@ const STRIDE: f32 = 1.55;
 const HEARD_FALL: f32 = 2.5;
 
 /// What the legs and the neck are asked to do in one step.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a key, held or not, whatever the others"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Moves {
     /// Forwards (+) or backwards (−).
@@ -65,6 +73,8 @@ pub struct Moves {
     pub sprint: bool,
     /// Jump.
     pub jump: bool,
+    /// The jump is held: in the air, a short push upwards.
+    pub boost: bool,
     /// Stay down; while sprinting, slide.
     pub crouch: bool,
     /// Radians to turn to the left.
@@ -93,6 +103,8 @@ pub enum Stirred {
     Step(Matter),
     /// It left the ground.
     Jumped,
+    /// It pushed itself higher in the air.
+    Boosted,
     /// It came down on something, this fast (m/s).
     Landed(Matter, f32),
     /// It started to slide on something.
@@ -119,6 +131,8 @@ pub struct Body {
     /// Metres walked since the last footstep.
     stride: f32,
     crouch_held: bool,
+    /// What is left of the push of this jump.
+    boost: Ticks,
 }
 
 impl Body {
@@ -138,6 +152,7 @@ impl Body {
             pitch: 0.0,
             stride: 0.0,
             crouch_held: false,
+            boost: Ticks(0),
         }
     }
 
@@ -217,7 +232,19 @@ impl Body {
             self.airborne = true;
             self.rise = JUMP;
             self.gait = Gait::Upright;
+            self.boost = BOOST_TIME;
             heard.push(Stirred::Jumped);
+        }
+        if self.airborne && moves.boost && self.rise > 0.0 {
+            if let Some(left) = self.boost.less_one() {
+                if self.boost == BOOST_TIME {
+                    heard.push(Stirred::Boosted);
+                }
+                self.boost = left;
+                self.rise += BOOST * DT;
+            }
+        } else if !self.airborne {
+            self.boost = Ticks(0);
         }
         self.travel(world);
         if self.airborne {
@@ -445,6 +472,33 @@ mod tests {
         run(&world, &mut driver, ahead(), 1.0);
         assert!((driver.feet() + 0.12).abs() < 1e-4, "{}", driver.feet());
         assert!(!driver.is_airborne());
+    }
+
+    #[test]
+    fn a_held_jump_goes_twice_as_high() {
+        let world = fixtures::world();
+        let top = |boost: bool| {
+            let mut body = Body::standing(&world, Vec2::new(-6.0, -6.0), 0.0);
+            let ground = body.feet();
+            let mut heard = Vec::new();
+            let mut moves = Moves {
+                jump: true,
+                boost,
+                ..Moves::default()
+            };
+            let mut highest = 0.0_f32;
+            for _ in 0..200 {
+                body.step(&world, &moves, false, &mut heard);
+                moves.jump = false;
+                highest = highest.max(body.feet() - ground);
+            }
+            assert!(!body.is_airborne() && body.feet() == ground);
+            assert_eq!(heard.contains(&Stirred::Boosted), boost);
+            highest
+        };
+        let (plain, held) = (top(false), top(true));
+        assert!((0.75..0.95).contains(&plain), "{plain}");
+        assert!((1.8..2.3).contains(&held), "{held}");
     }
 
     #[test]

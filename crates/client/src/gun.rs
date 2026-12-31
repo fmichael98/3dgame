@@ -249,7 +249,9 @@ fn feel(
         0.0
     };
     alive.pace = towards(alive.pace, pace, 8.0);
-    alive.swing += seconds * (4.0 + body.speed() * 1.35) * f32::from(u8::from(pace > 0.02));
+    // By the metres walked: a step every two and a half, longer when running.
+    let step = 2.0 + body.speed() * 0.1;
+    alive.swing += seconds * body.speed() / step * core::f32::consts::PI;
 }
 
 /// How far a change of magazine has come, from 0 to 1; 0 when there is none.
@@ -292,8 +294,10 @@ fn hold_the_gun(
     let hip = measure.hip;
     let eye = Vec3::new(0.0, -measure.sight, measure.aimed);
     let mut place = hip.lerp(eye, aim);
-    let swing = Vec2::new(alive.swing.sin(), (alive.swing * 2.0).sin().abs() - 0.5) * alive.pace;
-    place += Vec3::new(swing.x * 0.011, swing.y * 0.009, 0.0) * loose;
+    // A side to side for every two steps, an up and down for each: round,
+    // without the jolt of a bounce.
+    let swing = Vec2::new(alive.swing.sin(), -(alive.swing * 2.0).cos() * 0.5) * alive.pace;
+    place += Vec3::new(swing.x * 0.009, swing.y * 0.006, 0.0) * loose;
     place += Vec3::new(alive.sway.x * 0.35, -alive.sway.y * 0.35, 0.0) * loose;
     place.z += alive.kick * if aim > 0.5 { 0.022 } else { 0.035 };
 

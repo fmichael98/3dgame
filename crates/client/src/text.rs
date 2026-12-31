@@ -31,9 +31,9 @@ pub const CREDITS: &str = "CREDITI";
 /// What is not of the map and not ours.
 pub const OUR_CREDITS: &str = "Figure e animazioni: Quaternius, Universal Animation Library (CC0)\nPassi e colpi: Kenney, Impact Sounds (CC0)\nCarattere: Lato, di Łukasz Dziedzic (SIL Open Font License)\nMotore: Bevy (MIT / Apache 2.0)\nArmi, spari, luci e regole sono fatti per questo gioco. Fatti e persone sono inventati.";
 /// The keys, shown at the start.
-pub const KEYS: &str = "WASD muovi · Maiusc corri · Spazio salta · Ctrl abbassati (in corsa: scivola) · mouse spara e mira · R ricarica · 1 2 cambia arma · F torcia · Tab classifica · Esc pausa";
+pub const KEYS: &str = "WASD muovi · Maiusc corri · Spazio salta (tenuto: balzo) · Ctrl abbassati (in corsa: scivola) · mouse spara e mira · R ricarica · 1 2 cambia arma · F torcia · Tab classifica · Esc pausa";
 /// The same at the range.
-pub const RANGE_KEYS: &str = "WASD muovi · Maiusc corri · Spazio salta · Ctrl abbassati (in corsa: scivola) · mouse spara e mira · R ricarica · 1 2 cambia arma · F torcia · E inizia la prova · T torna al poligono · Esc pausa";
+pub const RANGE_KEYS: &str = "WASD muovi · Maiusc corri · Spazio salta (tenuto: balzo) · Ctrl abbassati (in corsa: scivola) · mouse spara e mira · R ricarica · 1 2 cambia arma · F torcia · E inizia la prova · T torna al poligono · Esc pausa";
 /// Going down.
 pub const DOWN: &str = "A TERRA";
 /// Out of the arena.

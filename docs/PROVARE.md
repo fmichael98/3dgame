@@ -22,7 +22,7 @@ Ogni partita dura al massimo cinque minuti. Il luogo si sceglie dal menu: piazza
 |---|---|
 | W A S D | muoversi |
 | Maiusc | correre |
-| Spazio | saltare |
+| Spazio | saltare; tenuto premuto, un balzo più alto |
 | Ctrl (o C) | abbassarsi; in corsa, scivolare |
 | Mouse sinistro / destro | sparare / mirare |
 | R | ricaricare |

@@ -169,6 +169,15 @@ impl Seen {
         }
     }
 
+    /// Nothing moves while the game waits: without this, what is drawn would
+    /// go back and forth between the last two steps, sixty times a second.
+    fn rest(&mut self) {
+        self.before = self.now;
+        for (before, now) in &mut self.people {
+            *before = *now;
+        }
+    }
+
     fn follow(&mut self, session: &session::Session) {
         for ((before, now), fighter) in self.people.iter_mut().zip(session.fighters()) {
             *before = *now;
@@ -220,6 +229,7 @@ fn tick(
 ) {
     if paused.0 {
         *asked = Asked::default();
+        seen.rest();
         return;
     }
     session.0.step(&asked.take());
@@ -251,6 +261,28 @@ mod tests {
         assert_eq!(asked.take(), Input::default());
         asked.held.hands.trigger = true;
         assert!(asked.take().hands.trigger && asked.take().hands.trigger);
+    }
+
+    #[test]
+    fn nothing_shakes_while_the_game_waits() {
+        let stand = |east: f32| Stand {
+            feet: Vec3::new(east, 0.0, 0.0),
+            ..Stand::default()
+        };
+        let eyes = |east: f32| Eyes {
+            at: Vec3::new(east, 1.7, 0.0),
+            ..Eyes::default()
+        };
+        let mut seen = Seen {
+            before: eyes(1.0),
+            now: eyes(1.1),
+            people: vec![(stand(4.0), stand(4.2))],
+        };
+        seen.rest();
+        for part in [0.0, 0.4, 0.99] {
+            assert_eq!(seen.between(part).at.x, 1.1);
+            assert_eq!(seen.stand(0, part).feet.x, 4.2);
+        }
     }
 
     #[test]

@@ -9,9 +9,10 @@ use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::light::DirectionalLightShadowMap;
 use bevy::pbr::{ContactShadows, ScreenSpaceAmbientOcclusion};
 use bevy::prelude::*;
+use bevy::render::camera::{MipBias, TemporalJitter};
 use bevy::render::occlusion_culling::OcclusionCulling;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
-use game_app::domain::body::PITCH_LIMIT;
+use game_app::domain::body::{Gait, PITCH_LIMIT};
 use game_app::domain::math::lerp;
 
 use crate::config::{Choices, ClientConfig, Quality};
@@ -28,6 +29,8 @@ pub struct Sun;
 
 /// The vertical field of view with 90 degrees from side to side, 16:9.
 const FIELD_OF_VIEW: f32 = 1.02;
+/// How much wider one sees while sprinting.
+const RUSH: f32 = 0.07;
 /// What is left of it with the sights at the eye.
 const AIMED: f32 = 0.74;
 
@@ -105,6 +108,10 @@ fn dress_the_lens(
         Fxaa,
         Smaa,
         TemporalAntiAliasing,
+        // Left behind, these two shake the whole picture by a fraction of
+        // a pixel at every frame, with nothing to steady it.
+        TemporalJitter,
+        MipBias,
         ScreenSpaceAmbientOcclusion,
         ContactShadows,
         NormalPrepass,
@@ -152,9 +159,11 @@ pub fn look(
     asked: Res<Asked>,
     paused: Res<Paused>,
     time: Res<Time<Fixed>>,
+    frame: Res<Time>,
     choices: Res<Choices>,
     camera: Single<(&mut Transform, &mut Projection), With<Camera>>,
     mut fallen: Local<f32>,
+    mut rush: Local<f32>,
 ) {
     let body = session.0.body();
     let eyes = seen.between(time.overstep_fraction());
@@ -173,13 +182,17 @@ pub fn look(
     if session.0.player().is_up() {
         *fallen = 0.0;
     } else {
-        *fallen += (1.0 - *fallen) * (time.delta_secs() * 5.0).min(1.0);
+        *fallen += (1.0 - *fallen) * (frame.delta_secs() * 5.0).min(1.0);
         place.translation.y -= *fallen * (body.tall() - 0.35);
         place.rotation *= Quat::from_rotation_z(*fallen * 1.1);
     }
     if let Projection::Perspective(lens) = &mut *projection {
         let part = eyes.aim * eyes.aim * (3.0 - 2.0 * eyes.aim);
-        let wide = field_of_view(&choices);
+        // Running, one sees a little wider: it is what says «fast».
+        let running = session.0.body().gait() == Gait::Sprinting;
+        let wanted = f32::from(u8::from(running && !paused.0));
+        *rush += (wanted - *rush) * (frame.delta_secs() * 6.0).min(1.0);
+        let wide = field_of_view(&choices) * (1.0 + RUSH * *rush);
         lens.fov = lerp(wide, wide * AIMED, part);
     }
 }

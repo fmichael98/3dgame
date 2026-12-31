@@ -75,6 +75,7 @@ fn play(
     held.moves.forward = push(KeyCode::KeyW, KeyCode::KeyS);
     held.moves.strafe = push(KeyCode::KeyD, KeyCode::KeyA);
     held.moves.sprint = keys.pressed(KeyCode::ShiftLeft);
+    held.moves.boost = keys.pressed(KeyCode::Space);
     held.moves.crouch = keys.any_pressed([KeyCode::ControlLeft, KeyCode::KeyC]);
     held.hands.trigger = mouse.pressed(MouseButton::Left);
     held.hands.aim = mouse.pressed(MouseButton::Right);
