@@ -20,7 +20,8 @@ quanto sia lenta la macchina, salva le schermate nei momenti chiesti ed esce.
 `--script`: `look` (fermo), `fire` (spara dal fianco), `aim` (mira e spara),
 `burst` (dodici colpi, poi fermo: si guardano i segni), `pistol`, `reload`,
 `run` (comincia la prova), `bot` (gioca da solo una partita), `watch` (gira
-intorno al primo avversario: per guardare figure e animazioni). `--mode`,
+intorno al primo avversario: per guardare figure e animazioni), `drive` (con
+`--mode guida`: l'auto segue le strade da sola). `--mode`,
 `--place`, `--hour` e `--level` scelgono la partita; senza `--now` si vede il
 menu. `--start EST,NORD,DIREZIONE,SU` sceglie il punto.
 
@@ -51,3 +52,11 @@ scripts/armi.py assets/armi                              # cuoce i fogli: un qua
 
 Le misure (mirino, bocca, impugnatura) devono restare quelle di
 `models::measure`, o si mira storto.
+
+## Rifare l'auto
+
+`assets/veicoli/rav4.glb` lo prepara `scripts/auto.py`, sempre con Blender, da
+un modello libero (CC BY 4.0, autore nella pagina Crediti): toglie i fregi,
+mette una targa inventata, separa le ruote, dà nome a fari e stop, rende
+trasparenti i vetri. L'originale non è nella repo. I nomi `RUOTA_1..4`, `FARI`
+e `STOP` li cerca `client/src/car.rs`.

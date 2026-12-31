@@ -8,8 +8,8 @@ use game_app::domain::weapon::Gun;
 use game_app::ports::Stage;
 use game_app::settings::{EVERYWHERE, Hour, Play, Quality};
 
-/// The name of the game, for now.
-pub const TITLE: &str = "3DGAME";
+/// The name of the game: the city as the Romans called it.
+pub const TITLE: &str = "ARIMINUM";
 /// Under it.
 pub const SUBTITLE: &str = "Rimini, centro storico";
 /// The first thing said while waiting.
@@ -29,7 +29,7 @@ pub const PAUSED: &str = "PAUSA";
 /// Title of the page with the sources.
 pub const CREDITS: &str = "CREDITI";
 /// What is not of the map and not ours.
-pub const OUR_CREDITS: &str = "Figure e animazioni: Quaternius, Universal Animation Library (CC0)\nPassi e colpi: Kenney, Impact Sounds (CC0)\nCaratteri: Barlow, The Barlow Project Authors (SIL Open Font License)\nMotore: Bevy (MIT / Apache 2.0)\nArmi, spari, luci e regole sono fatti per questo gioco. Fatti e persone sono inventati.";
+pub const OUR_CREDITS: &str = "Figure e animazioni: Quaternius, Universal Animation Library (CC0)\nAuto: «Toyota RAV4 5door 2000» di Nieve5677, sketchfab.com/iori308408 (CC BY 4.0), alleggerita e modificata\nPassi e colpi: Kenney, Impact Sounds (CC0)\nCaratteri: Barlow, The Barlow Project Authors (SIL Open Font License)\nMotore: Bevy (MIT / Apache 2.0)\nArmi, spari, motore dell'auto, luci e regole sono fatti per questo gioco. Fatti e persone sono inventati.";
 /// The keys everybody has, shown at the start: the key, and what it does.
 pub const KEYS: [(&str, &str); 14] = [
     ("W A S D", "muovi"),
@@ -41,11 +41,25 @@ pub const KEYS: [(&str, &str); 14] = [
     ("1 2", "armi"),
     ("F", "torcia"),
     ("C", "cannocchiale e rotella"),
-    ("M", "mappa"),
+    ("M", "mappa (tieni premuto)"),
     ("V", "volo"),
     ("Tab", "classifica"),
     ("F3", "numeri"),
     ("Esc", "pausa"),
+];
+/// Those of the car, on the keyboard and on an Xbox pad.
+pub const DRIVE_KEYS: [(&str, &str); 11] = [
+    ("W  ·  RT", "gas"),
+    ("S  ·  LT", "freno, retromarcia"),
+    ("A D  ·  LS", "sterzo"),
+    ("Spazio  ·  A", "freno a mano"),
+    ("Mouse  ·  RS", "guardati intorno"),
+    ("C  ·  Y", "visuale"),
+    ("F  ·  X", "fari"),
+    ("R  ·  B", "torna in strada"),
+    ("M  ·  View", "mappa (tieni premuto)"),
+    ("F3", "numeri"),
+    ("Esc  ·  Menu", "pausa"),
 ];
 /// Those of the range.
 pub const RANGE_KEYS: [(&str, &str); 2] = [("E", "inizia la prova"), ("T", "torna al poligono")];
@@ -66,8 +80,8 @@ pub mod menu {
     pub const KEYS: [(&str, &str); 4] = [
         ("W S", "scegli"),
         ("A D", "cambia"),
-        ("Invio", "conferma"),
-        ("Esc", "indietro"),
+        ("Invio  ·  A", "conferma"),
+        ("Esc  ·  B", "indietro"),
     ];
     /// Starts a game.
     pub const GO: &str = "GIOCA";
@@ -142,6 +156,7 @@ pub fn play(play: Play) -> &'static str {
         Play::Everyone => "Tutti contro tutti",
         Play::Sides => "A squadre",
         Play::Range => "Poligono",
+        Play::Drive => "Guida libera",
     }
 }
 
@@ -228,6 +243,11 @@ pub fn outcome(won: Option<bool>) -> &'static str {
     }
 }
 
+/// How far one has driven.
+pub fn driven(metres: f32) -> String {
+    format!("{:.1} km", metres / 1000.0).replace('.', ",")
+}
+
 /// Minutes and seconds.
 pub fn clock(seconds: f32) -> String {
     let seconds = seconds.max(0.0).ceil() as u32;
@@ -280,12 +300,35 @@ pub fn subline(phase: Phase) -> String {
     }
 }
 
+/// How many somebody brought down, on the board.
+pub fn kills(count: u32) -> String {
+    counted(count, "kill", "kills")
+}
+
+/// How many times somebody was brought down, on the board.
+pub fn deaths(count: u32) -> String {
+    counted(count, "death", "deaths")
+}
+
+fn counted(count: u32, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
 #[cfg(test)]
 mod tests {
     use game_app::domain::skirmish::MOST;
     use game_app::domain::units::Ticks;
 
     use super::*;
+
+    #[test]
+    fn the_board_counts_kills_and_deaths() {
+        assert_eq!((kills(3), kills(1)), ("3 kills".into(), "1 kill".into()));
+        assert_eq!(
+            (deaths(0), deaths(1)),
+            ("0 deaths".into(), "1 death".into())
+        );
+    }
 
     #[test]
     fn everybody_has_a_name_of_their_own() {

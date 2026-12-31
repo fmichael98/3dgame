@@ -12,6 +12,9 @@
 //! * [`scene`] — the camera; [`night`] — sky, sun or moon, lamps: the hour;
 //! * [`input`] — keys and mouse;
 //! * [`gun`] — the gun in the hands; [`models`] — its shapes;
+//! * [`car`] — the car one drives; [`chase`] — the eyes of who drives it;
+//!   [`dash`] — its instruments; [`engine`] — its voice; [`pad`] — the game
+//!   pad;
 //! * [`people`] — the others, walking, aiming and falling;
 //! * [`targets`] — the silhouettes of the range;
 //! * [`impact`] — marks, chips, dust, tracers and flashes;
@@ -31,8 +34,12 @@
 
 pub mod board;
 pub mod capture;
+pub mod car;
+pub mod chase;
 pub mod city;
 pub mod config;
+pub mod dash;
+pub mod engine;
 pub mod flow;
 pub mod gun;
 pub mod hud;
@@ -44,6 +51,7 @@ pub mod menu;
 pub mod minimap;
 pub mod models;
 pub mod night;
+pub mod pad;
 pub mod people;
 pub mod scene;
 pub mod sound;
@@ -115,6 +123,13 @@ pub fn run(source: Box<dyn CitySource>, drawer: Box<dyn Drawer>, config: ClientC
             impact::ImpactPlugin,
             sound::SoundPlugin,
             (hud::HudPlugin, board::BoardPlugin),
+            (
+                pad::PadPlugin,
+                car::CarPlugin,
+                chase::ChasePlugin,
+                dash::DashPlugin,
+                engine::EnginePlugin,
+            ),
             capture::CapturePlugin,
         ))
         .run()

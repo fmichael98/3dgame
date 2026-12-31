@@ -18,7 +18,7 @@ controlla a ogni CI con la tabella in `xtask/src/main.rs`.
 
 | Crate | Che cosa fa | Che cosa NON sa |
 |---|---|---|
-| `game-domain` | movimento, colpi, armi, poligono, scontro, avversari, materie | file, motore, rete, orologio |
+| `game-domain` | movimento, colpi, armi, poligono, scontro, avversari, auto, strade, materie | file, motore, rete, orologio |
 | `game-app` | `Session` (la partita), `settings` (le scelte di chi gioca), le porte `CitySource` (da dove viene la città) e `Drawer` (dove restano le scelte), `scenery` (ciò che si disegna, in numeri) | glTF, Bevy |
 | `game-map` | legge il pacchetto della mappa e dà `World` + `Scenery` | Bevy |
 | `game-client` | finestra, luce, arma in mano, effetti, suoni, scritte | il formato della mappa |
@@ -81,6 +81,16 @@ carica, e si passano a ogni partita senza confini.
 
 Ordine di un passo di `Skirmish`: le menti decidono, tutti si muovono, poi i
 colpi, tutti insieme; poi chi torna, poi l'orologio.
+
+## L'auto
+
+`car::Car` è un corpo rigido su quattro molle, con le gomme divise fra i due
+assi: il peso passa avanti frenando e indietro accelerando, una gomma che
+spinge tiene meno di lato. Sa dove poggia da `walkable` e contro che cosa
+sbatte dagli stessi ostacoli di chi cammina. `drive::Drive` ci mette intorno
+la città: da quale strada si parte (`streets`), chi finisce nel fiume, chi
+chiede di tornare in strada. Tastiera e controller diventano gli stessi
+`Pedals`; la guida automatica pure, e serve per le prove.
 
 ## Le schermate del client
 

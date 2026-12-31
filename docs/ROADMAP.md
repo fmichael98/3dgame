@@ -61,5 +61,9 @@ request piccola. Finito, si spunta qui nella stessa pull request.
 ## 6. Le altre modalità
 
 - [ ] Zombie a ondate, da soli o insieme
-- [ ] Gare d'auto per le strade (l'asfalto vero sta 12 cm sotto i dati; `strade` in `luoghi.json` dà la linea di mezzo)
+- [x] Guida libera (`car`, `drive`, `streets`): un'auto, tutta la città, tastiera e controller Xbox, quattro visuali
+- [ ] Tarare la guida con le prove dell'autore: i numeri sono le costanti in cima a `car.rs`
+- [ ] Volante che gira, specchietti che riflettono, marce a mano
+- [ ] Gare d'auto per le strade: percorso, giri, avversari (`Drive::along_the_street` segue già una strada)
+- [ ] Il controller anche nello sparatutto
 - [ ] Guardie e ladri

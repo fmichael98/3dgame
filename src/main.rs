@@ -23,10 +23,10 @@ use game_map::Package;
 /// The folder of the package of the map, beside the program.
 const MAP_FOLDER: &str = "rimini-mappa";
 
-/// 3dgame: si gioca dentro il centro storico di Rimini.
+/// Ariminum: si gioca dentro il centro storico di Rimini.
 #[derive(Debug, Parser)]
 #[command(
-    about = "3dgame — si gioca dentro il centro storico di Rimini",
+    about = "Ariminum — si gioca dentro il centro storico di Rimini",
     version
 )]
 #[expect(
@@ -97,6 +97,7 @@ enum ModeArg {
     Tutti,
     Squadre,
     Poligono,
+    Guida,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -130,6 +131,7 @@ enum ScriptArg {
     Run,
     Bot,
     Watch,
+    Drive,
 }
 
 fn parse_size(text: &str) -> Result<(u32, u32), String> {
@@ -195,6 +197,7 @@ fn settings(cli: &Cli, drawer: &FileDrawer) -> Settings {
             ModeArg::Tutti => Play::Everyone,
             ModeArg::Squadre => Play::Sides,
             ModeArg::Poligono => Play::Range,
+            ModeArg::Guida => Play::Drive,
         };
     }
     if let Some(level) = cli.level {
@@ -265,6 +268,7 @@ fn main() -> ExitCode {
                 ScriptArg::Run => Script::Run,
                 ScriptArg::Bot => Script::Bot,
                 ScriptArg::Watch => Script::Watch,
+                ScriptArg::Drive => Script::Drive,
             },
         }),
     };

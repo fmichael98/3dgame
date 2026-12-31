@@ -7,6 +7,7 @@ use crate::body::Body;
 use crate::math::to_world;
 use crate::matter::Matter;
 use crate::solid::{Ray, Solid};
+use crate::streets::Streets;
 use crate::walkable::{Stature, Support, Walkable};
 
 /// Carriageways are drawn this much lower than the ground of the data, at
@@ -60,6 +61,7 @@ pub struct World {
     walkable: Walkable,
     solid: Solid,
     places: Vec<Place>,
+    streets: Streets,
     /// Where one begins when nobody says otherwise.
     start: Vec2,
 }
@@ -71,8 +73,21 @@ impl World {
             walkable,
             solid,
             places,
+            streets: Streets::default(),
             start,
         }
+    }
+
+    /// The same with its streets.
+    #[must_use]
+    pub fn with_streets(mut self, streets: Streets) -> Self {
+        self.streets = streets;
+        self
+    }
+
+    /// The streets.
+    pub fn streets(&self) -> &Streets {
+        &self.streets
     }
 
     /// Where one stands and what stops a body.

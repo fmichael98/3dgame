@@ -2,17 +2,18 @@
 
 Serve un PC con Windows, una scheda video che regga Vulkan o DirectX 12 (il gioco è pensato per una RTX 3070 Ti) e circa 4 GB di memoria libera.
 
-1. Scompatta tutto lo zip in una cartella. Se dentro non c'è `rimini-mappa`, scompatta lì anche lo zip della mappa: `3dgame.exe`, `assets` e `rimini-mappa` devono stare vicini.
-2. Avvia `3dgame.exe`. Windows può dire che non conosce il programma: «Ulteriori informazioni», poi «Esegui comunque».
+1. Scompatta tutto lo zip in una cartella. Se dentro non c'è `rimini-mappa`, scompatta lì anche lo zip della mappa: `Ariminum.exe`, `assets` e `rimini-mappa` devono stare vicini.
+2. Avvia `Ariminum.exe`. Windows può dire che non conosce il programma: «Ulteriori informazioni», poi «Esegui comunque».
 3. La città si prepara in qualche secondo; poi c'è il menu.
 
-Se si chiude senza dire niente, aprilo da un terminale con `3dgame.exe --windowed --quality medium`.
+Se si chiude senza dire niente, aprilo da un terminale con `Ariminum.exe --windowed --quality medium`.
 
 ## Che cosa si gioca
 
 - **Tutti contro tutti**: tu e sette avversari guidati dal computer; vince chi arriva a 25.
 - **A squadre**: Borgo contro Marina, cinque contro cinque; vince chi arriva a 50.
 - **Poligono**: bersagli, e una prova a tempo di un minuto.
+- **Guida libera**: tutta la città in auto, senza niente da vincere. Si parte dalla strada più vicina al luogo scelto.
 
 Ogni partita dura al massimo cinque minuti. Il luogo si sceglie dal menu: piazza Cavour, piazza Tre Martiri e gli altri posti con abbastanza spazio, oppure **Tutta la città**: si parte da un luogo a caso, senza confini, e gli avversari tornano sempre intorno a te. Di notte, o di giorno.
 
@@ -37,13 +38,30 @@ Ogni partita dura al massimo cinque minuti. Il luogo si sceglie dal menu: piazza
 | F3 | fotogrammi al secondo e posizione in pianta |
 | Esc | pausa, impostazioni, crediti |
 
-Le impostazioni (mouse, campo visivo, volume, grafica) restano salvate in `%APPDATA%\3dgame\impostazioni.txt`.
+### In auto
+
+Il controller Xbox basta collegarlo, anche a gioco aperto; muove anche i menu. Per ora vale solo per la guida.
+
+| Tasto | Controller Xbox | Che cosa fa |
+|---|---|---|
+| W | RT | gas |
+| S | LT | freno; da fermi, retromarcia |
+| A D | leva sinistra | sterzo |
+| Spazio | A | freno a mano |
+| Mouse | leva destra | guardarsi intorno |
+| C | Y | visuale: da dietro, da lontano, dal cofano, dal posto di guida |
+| F | X | fari |
+| R | B | torna in strada: se ci si incastra o ci si ribalta |
+| M | View | la mappa grande, finché si tiene |
+| Esc | Menu | pausa |
+
+Le impostazioni (mouse, campo visivo, volume, grafica) restano salvate in `%APPDATA%\Ariminum\impostazioni.txt`.
 
 ## Opzioni da riga di comando
 
-`--quality low|medium|high`, `--windowed`, `--size 1920x1080`, `--vsync`, `--map CARTELLA`, `--now` (salta il menu), `--mode tutti|squadre|poligono`, `--place "Piazza Tre Martiri"`, `--level facili|normali|difficili`, `--hour notte|giorno`, `--seed N`.
+`--quality low|medium|high`, `--windowed`, `--size 1920x1080`, `--vsync`, `--map CARTELLA`, `--now` (salta il menu), `--mode tutti|squadre|poligono|guida`, `--place "Piazza Tre Martiri"`, `--level facili|normali|difficili`, `--hour notte|giorno`, `--seed N`.
 
-Chi cade nel fiume va a terra e rientra.
+Chi cade nel fiume va a terra e rientra; l'auto torna in strada.
 
 ## La minimappa
 
@@ -54,4 +72,5 @@ In alto a sinistra, girata come si guarda. L'arancione sei tu; azzurri i compagn
 - I numeri di **F3** in piazza Cavour e in piazza Tre Martiri, con la grafica alta e con la media.
 - Se gli avversari sono troppo bravi o troppo scarsi: uno solo «facile» mette circa 15 secondi ad abbattere chi sta fermo allo scoperto, uno «normale» 5, uno «difficile» 2.
 - Se gli spari e i passi suonano bene: qui nessuno li ha ancora ascoltati.
+- Come si guida: se sterza troppo o troppo poco, se frena bene, se scivola quando non dovrebbe. Se il controller vibra e risponde: qui non ce n'è uno.
 - Dove ci si incastra, o dove si incastra un avversario: F3 dà est e nord, bastano quelli.

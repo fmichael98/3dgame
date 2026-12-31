@@ -8,6 +8,8 @@
 use std::sync::Arc;
 
 use game_domain::body::{Body, Moves};
+use game_domain::car::Pedals;
+use game_domain::drive::{Drive, DriveError};
 use game_domain::event::PLAYER;
 pub use game_domain::event::{Event, MatchEvent, Struck, Who};
 use game_domain::fighter::Fighter;
@@ -30,9 +32,12 @@ pub struct Input {
     pub moves: Moves,
     /// Hands.
     pub hands: Hands,
+    /// Hands and feet, in a car.
+    pub pedals: Pedals,
     /// Start a run at the range, or leave it; play again when a match is over.
     pub start: bool,
-    /// At the range: go back to where one shoots from.
+    /// At the range: go back to where one shoots from; in a car: be put back
+    /// on the road.
     pub back: bool,
 }
 
@@ -43,6 +48,8 @@ pub enum Mode {
     Range,
     /// Against opponents, by these rules.
     Skirmish(Rules),
+    /// Around the city in a car.
+    Drive,
 }
 
 /// The names of the places with room for a match, in the order of the map;
@@ -96,12 +103,23 @@ pub enum BeginError {
     /// There is no room for a match there.
     #[error(transparent)]
     Skirmish(#[from] SkirmishError),
+    /// There is no street there.
+    #[error(transparent)]
+    Drive(#[from] DriveError),
 }
 
 #[derive(Debug, Clone)]
 enum Game {
-    Range { me: Fighter, range: Range },
+    Range {
+        me: Fighter,
+        range: Range,
+    },
     Skirmish(Box<Skirmish>),
+    /// Who drives is where the car is.
+    Drive {
+        me: Fighter,
+        drive: Box<Drive>,
+    },
 }
 
 /// See the [module docs](self).
@@ -139,13 +157,20 @@ impl Session {
             place.ok_or_else(|| BeginError::NoSuchPlace(name.to_owned()))
         };
         let game = match mode {
-            // Targets are laid somewhere: the first place will do.
-            Mode::Range if place == EVERYWHERE => {
-                let first = world.places().first();
-                let first = first.ok_or_else(|| BeginError::NoSuchPlace(place.to_owned()))?;
-                Self::range_at(&world, first, seed)?
+            // One begins somewhere: the first place will do.
+            Mode::Range | Mode::Drive => {
+                let place = if place == EVERYWHERE {
+                    let first = world.places().first();
+                    first.ok_or_else(|| BeginError::NoSuchPlace(place.to_owned()))?
+                } else {
+                    named(place)?
+                };
+                if mode == Mode::Range {
+                    Self::range_at(&world, place, seed)?
+                } else {
+                    Self::drive_from(&world, place, seed)?
+                }
             }
-            Mode::Range => Self::range_at(&world, named(place)?, seed)?,
             Mode::Skirmish(rules) if rules.field == Field::City => {
                 let city = city.unwrap_or_else(|| whole_city(&world));
                 Game::Skirmish(Box::new(Skirmish::across(&world, city, rules, seed)))
@@ -179,6 +204,15 @@ impl Session {
         })
     }
 
+    fn drive_from(world: &World, place: &Place, seed: u64) -> Result<Game, BeginError> {
+        let drive = Drive::from(world, &place.name, place.seen_from, place.yaw)?;
+        let car = drive.car();
+        Ok(Game::Drive {
+            me: Fighter::new(world, car.at(), car.yaw(), seed),
+            drive: Box::new(drive),
+        })
+    }
+
     /// The city.
     pub fn world(&self) -> &World {
         &self.world
@@ -192,7 +226,7 @@ impl Session {
     /// Everybody in the game; the first is the player.
     pub fn fighters(&self) -> &[Fighter] {
         match &self.game {
-            Game::Range { me, .. } => core::slice::from_ref(me),
+            Game::Range { me, .. } | Game::Drive { me, .. } => core::slice::from_ref(me),
             Game::Skirmish(game) => game.fighters(),
         }
     }
@@ -200,7 +234,7 @@ impl Session {
     /// The player.
     pub fn player(&self) -> &Fighter {
         match &self.game {
-            Game::Range { me, .. } => me,
+            Game::Range { me, .. } | Game::Drive { me, .. } => me,
             Game::Skirmish(game) => &game.fighters()[PLAYER],
         }
     }
@@ -219,14 +253,22 @@ impl Session {
     pub fn range(&self) -> Option<&Range> {
         match &self.game {
             Game::Range { range, .. } => Some(range),
-            Game::Skirmish(_) => None,
+            Game::Skirmish(_) | Game::Drive { .. } => None,
+        }
+    }
+
+    /// The car, if that is what is played.
+    pub fn drive(&self) -> Option<&Drive> {
+        match &self.game {
+            Game::Drive { drive, .. } => Some(drive),
+            Game::Range { .. } | Game::Skirmish(_) => None,
         }
     }
 
     /// The match, if that is what is played.
     pub fn skirmish(&self) -> Option<&Skirmish> {
         match &self.game {
-            Game::Range { .. } => None,
+            Game::Range { .. } | Game::Drive { .. } => None,
             Game::Skirmish(game) => Some(game),
         }
     }
@@ -274,6 +316,12 @@ impl Session {
                     game.again(&self.world);
                 }
                 game.step(&self.world, &input.moves, input.hands, &mut self.events);
+            }
+            Game::Drive { me, drive } => {
+                let mut said = Vec::new();
+                drive.step(&self.world, &input.pedals, input.back, &mut said);
+                me.stand_at(&self.world, drive.car().at(), drive.car().yaw());
+                self.events.extend(said.into_iter().map(Event::Drive));
             }
         }
     }
@@ -560,6 +608,28 @@ mod tests {
     }
 
     #[test]
+    fn one_drives_from_a_street_near_the_place() {
+        let world = Arc::new(fixtures::world());
+        let place = world.places()[0].name.clone();
+        let mut session = Session::begin(world, &place, Mode::Drive, 1).expect("a street");
+        let from = session.drive().expect("a car").car().at();
+        let input = Input {
+            pedals: Pedals {
+                gas: Axis::clamped(1.0),
+                ..Pedals::default()
+            },
+            ..Input::default()
+        };
+        for _ in 0..90 {
+            session.step(&input);
+        }
+        let car = session.drive().expect("a car").car();
+        assert!(car.at().distance(from) > 3.0);
+        assert_eq!(session.body().at(), car.at(), "who drives is in it");
+        assert!(session.range().is_none() && session.skirmish().is_none());
+    }
+
+    #[test]
     fn the_same_inputs_give_the_same_game() {
         let play = || {
             let (mut game, mut rng) = (session(), DetRng::new(77));
@@ -579,6 +649,7 @@ mod tests {
                         aim: half(),
                         ..Hands::default()
                     },
+                    pedals: Pedals::default(),
                     start: false,
                     back: false,
                 };

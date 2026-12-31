@@ -70,6 +70,8 @@ pub enum Script {
     Bot,
     /// Looks at the first opponent from near by, all the time.
     Watch,
+    /// Drives along the streets.
+    Drive,
 }
 
 /// What the player chose, while the game runs.

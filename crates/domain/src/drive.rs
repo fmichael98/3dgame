@@ -1,0 +1,266 @@
+//! Going around the city in a car, with nothing to win: for the pleasure of
+//! it, and to try how it drives.
+
+use glam::{Vec2, Vec3};
+use thiserror::Error;
+
+use crate::car::{Bump, Car, Pedals};
+use crate::math::{facing, to_world, wrap_angle, yaw_towards};
+use crate::matter::Matter;
+use crate::solid::Ray;
+use crate::streets::Spot;
+use crate::units::{Axis, Ticks};
+use crate::walkable::Support;
+use crate::world::World;
+
+/// How far from where one asked a street is looked for, in metres.
+const AROUND: f32 = 160.0;
+/// How much road ahead is enough, in metres.
+const OUTLOOK: f32 = 35.0;
+/// With nothing overhead up to here one is outdoors, in metres.
+const SKY: f32 = 25.0;
+/// How long a car floats before it is put back on the road.
+const AFLOAT: Ticks = Ticks::from_centis(130);
+
+/// Why nobody drives there.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum DriveError {
+    /// No street is near enough, or none is wide enough.
+    #[error("vicino a «{0}» non c'è una strada per l'auto")]
+    NoStreet(String),
+}
+
+/// What happened to the car.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DriveEvent {
+    /// It hit something.
+    Bump(Bump),
+    /// It went in the river.
+    Splash,
+    /// It was put back on the road.
+    Back,
+}
+
+/// See the [module docs](self).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drive {
+    car: Car,
+    /// How long it still floats, once in the water.
+    afloat: Option<Ticks>,
+    /// Metres driven.
+    driven: f32,
+}
+
+impl Drive {
+    /// A car in the street nearest to a point, looking one way of it: the
+    /// one nearer to `yaw`.
+    pub fn from(world: &World, name: &str, at: Vec2, yaw: f32) -> Result<Self, DriveError> {
+        let car = Self::on_the_road(world, at, yaw);
+        let car = car.ok_or_else(|| DriveError::NoStreet(name.to_owned()))?;
+        Ok(Self {
+            car,
+            afloat: None,
+            driven: 0.0,
+        })
+    }
+
+    /// The nearest place in a street where a car stands on flat ground under
+    /// the sky; if there is none, where it stands at all.
+    fn on_the_road(world: &World, at: Vec2, yaw: f32) -> Option<Car> {
+        let stands = world.streets().stands(at, AROUND);
+        let cars = || {
+            stands
+                .iter()
+                .filter(|spot| !Self::is_over_water(world, spot.at))
+                .map(|spot| Car::parked(world, spot.at, Self::outlook(world, spot, yaw)))
+                .filter(|car| car.has_room(world))
+        };
+        let flat = |car: &Car| {
+            // Not on the steps of a palace, nor under its portico.
+            (0..4).all(|wheel| {
+                let under = world.walkable().top_support(car.wheel_at(wheel));
+                matches!(under, Support::Ground { .. })
+            })
+        };
+        // A street of the map may go through a loggia, where there is no room
+        // for who looks at the car from behind.
+        let open = |car: &Car| {
+            let ahead = facing(car.yaw());
+            [-2.0, 0.0, 2.0].iter().all(|&along| {
+                let from = to_world(car.at() + ahead * along, car.height() + 1.0);
+                let up = Ray::new(from, Vec3::Y);
+                up.is_some_and(|up| world.solid().first_hit(&up, SKY).is_none())
+            })
+        };
+        let found = cars().find(|car| flat(car) && open(car));
+        found
+            .or_else(|| cars().find(flat))
+            .or_else(|| cars().next())
+    }
+
+    /// Of the two ways of a street, the one with more road ahead; when there
+    /// is enough both ways, the one nearer to `yaw`.
+    fn outlook(world: &World, spot: &Spot<'_>, yaw: f32) -> f32 {
+        let height = world.walkable().top_support(spot.at).height();
+        let from = to_world(spot.at, height + 1.0);
+        let worth = |along: Vec2| {
+            let open = Ray::new(from, Vec3::new(along.x, 0.0, -along.y))
+                .and_then(|ray| world.solid().first_hit(&ray, OUTLOOK))
+                .map_or(OUTLOOK, |hit| hit.distance);
+            open + along.dot(facing(yaw)) * 6.0
+        };
+        let back = worth(-spot.along) > worth(spot.along);
+        yaw_towards(if back { -spot.along } else { spot.along })
+    }
+
+    fn is_over_water(world: &World, at: Vec2) -> bool {
+        let height = world.walkable().top_support(at).height();
+        world.footing(at, height).matter == Matter::Water
+    }
+
+    /// The car.
+    pub fn car(&self) -> &Car {
+        &self.car
+    }
+
+    /// Metres driven since the beginning.
+    pub fn driven(&self) -> f32 {
+        self.driven
+    }
+
+    /// The street the car is in, if it is in one with a name.
+    pub fn street<'a>(&self, world: &'a World) -> Option<&'a str> {
+        world.streets().near(self.car.at(), 14.0, false)?.name
+    }
+
+    /// The pedals of who follows the streets at a pace, in metres per second:
+    /// for pictures and for trials with nobody at the wheel.
+    pub fn along_the_street(&self, world: &World, pace: f32) -> Pedals {
+        let car = &self.car;
+        let ahead = facing(car.yaw());
+        let sees = 7.0 + car.speed().abs() * 0.7;
+        let there = car.at() + ahead * sees;
+        let Some(spot) = world.streets().near(there, 30.0, true) else {
+            return Pedals::default();
+        };
+        let along = if spot.along.dot(ahead) < 0.0 {
+            -spot.along
+        } else {
+            spot.along
+        };
+        let wanted = yaw_towards(spot.at + along * 3.0 - car.at());
+        let aside = wrap_angle(car.yaw() - wanted);
+        let slower = pace * (1.0 - aside.abs().min(1.0) * 0.65);
+        Pedals {
+            steer: Axis::clamped(aside * 2.6),
+            gas: Axis::clamped((slower - car.speed()) * 0.4),
+            hand_brake: false,
+        }
+    }
+
+    /// Advances by one step; `back` puts the car on the nearest street.
+    pub fn step(
+        &mut self,
+        world: &World,
+        pedals: &Pedals,
+        back: bool,
+        events: &mut Vec<DriveEvent>,
+    ) {
+        let floats = self
+            .car
+            .wheels()
+            .iter()
+            .filter(|wheel| wheel.matter() == Some(Matter::Water))
+            .count()
+            >= 3;
+        let mut lost = back;
+        match self.afloat {
+            None if floats => {
+                self.afloat = Some(AFLOAT);
+                events.push(DriveEvent::Splash);
+            }
+            None => {}
+            Some(left) => {
+                self.afloat = left.less_one();
+                lost |= self.afloat.is_none();
+            }
+        }
+        if lost && let Some(car) = Self::on_the_road(world, self.car.at(), self.car.yaw()) {
+            self.car = car;
+            self.afloat = None;
+            events.push(DriveEvent::Back);
+            return;
+        }
+        // Nobody drives in the water.
+        let pedals = if self.afloat.is_some() {
+            Pedals::default()
+        } else {
+            *pedals
+        };
+        let mut bumps = Vec::new();
+        let before = self.car.at();
+        self.car.step(world, &pedals, &mut bumps);
+        self.driven += self.car.at().distance(before);
+        events.extend(bumps.into_iter().map(DriveEvent::Bump));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures;
+    use crate::units::TICK_RATE;
+
+    #[test]
+    fn one_begins_in_the_nearest_street() {
+        let world = fixtures::world();
+        let yaw = -1.2;
+        let drive = Drive::from(&world, "Piazza", Vec2::new(0.0, -10.0), yaw);
+        let drive = drive.expect("a street");
+        assert!((drive.car().at().y - fixtures::ROAD_AT.y).abs() < 0.1);
+        assert!(facing(drive.car().yaw()).x > 0.99, "to the east");
+        assert_eq!(drive.street(&world), Some("Via di prova"));
+        let far = Drive::from(&world, "Luna", Vec2::new(900.0, 0.0), 0.0);
+        assert_eq!(far, Err(DriveError::NoStreet("Luna".to_owned())));
+    }
+
+    #[test]
+    fn one_begins_under_the_sky() {
+        let world = fixtures::vaulted(4.0);
+        let drive = Drive::from(&world, "Piazza", Vec2::new(20.0, -20.0), -1.5).expect("a street");
+        let east = drive.car().at().x;
+        assert!((-6.0..4.0).contains(&east), "{east} is under the vault");
+    }
+
+    #[test]
+    fn who_ends_in_the_river_is_put_back_on_the_road() {
+        let world = fixtures::world();
+        let mut drive = Drive::from(&world, "Piazza", Vec2::ZERO, 0.0).expect("a street");
+        drive.car = Car::parked(&world, fixtures::POND_AT, 0.0);
+        let mut events = Vec::new();
+        for _ in 0..4 * TICK_RATE {
+            drive.step(&world, &Pedals::default(), false, &mut events);
+        }
+        assert_eq!(events, [DriveEvent::Splash, DriveEvent::Back]);
+        assert!((drive.car().at().y - fixtures::ROAD_AT.y).abs() < 0.1);
+    }
+
+    #[test]
+    fn who_is_stuck_asks_to_be_put_back() {
+        let world = fixtures::world();
+        let mut drive = Drive::from(&world, "Piazza", Vec2::ZERO, 0.0).expect("a street");
+        let gas = Pedals {
+            gas: Axis::clamped(1.0),
+            steer: Axis::clamped(0.5),
+            ..Pedals::default()
+        };
+        let mut events = Vec::new();
+        for _ in 0..2 * TICK_RATE {
+            drive.step(&world, &gas, false, &mut events);
+        }
+        assert!(drive.driven() > 5.0);
+        drive.step(&world, &gas, true, &mut events);
+        assert_eq!(events.last(), Some(&DriveEvent::Back));
+        assert_eq!(drive.car().speed(), 0.0);
+    }
+}

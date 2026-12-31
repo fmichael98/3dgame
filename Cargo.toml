@@ -1,4 +1,4 @@
-# 3dgame — workspace.
+# Ariminum — workspace.
 #
 # The root package is the game executable (composition root). Everything else
 # lives in `crates/*`; the dependency direction between crates is enforced by
@@ -42,6 +42,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "audio",
     "wav",
     "jpeg",
+    "bevy_gilrs",
     "bevy_post_process",
     "bevy_anti_alias",
 ] }
@@ -83,7 +84,7 @@ missing_errors_doc = "allow"
 # ---------------------------------------------------------------------------
 [package]
 name = "game"
-description = "3dgame — il gioco dentro la mappa di Rimini (eseguibile)"
+description = "Ariminum — il gioco dentro la mappa di Rimini (eseguibile)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

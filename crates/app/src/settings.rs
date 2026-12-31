@@ -43,6 +43,8 @@ pub enum Play {
     Sides,
     /// The shooting range.
     Range,
+    /// Around the city in a car.
+    Drive,
 }
 
 impl Quality {
@@ -57,7 +59,7 @@ impl Hour {
 
 impl Play {
     /// Every one.
-    pub const ALL: [Self; 3] = [Self::Everyone, Self::Sides, Self::Range];
+    pub const ALL: [Self; 4] = [Self::Everyone, Self::Sides, Self::Range, Self::Drive];
 }
 
 /// The levels, from the easiest.
@@ -162,7 +164,7 @@ pub fn next_of<T: Copy + PartialEq>(all: &[T], now: T, steps: i32) -> T {
 
 const QUALITIES: [&str; 3] = ["bassa", "media", "alta"];
 const HOURS: [&str; 2] = ["notte", "giorno"];
-const PLAYS: [&str; 3] = ["tutti", "squadre", "poligono"];
+const PLAYS: [&str; 4] = ["tutti", "squadre", "poligono", "guida"];
 const LEVEL_NAMES: [&str; 3] = ["facili", "normali", "difficili"];
 
 fn named<T: Copy>(all: &[T], names: &[&str], name: &str) -> Option<T> {
@@ -240,6 +242,7 @@ impl Settings {
             Play::Everyone => Mode::Skirmish(rules(Format::Everyone)),
             Play::Sides => Mode::Skirmish(rules(Format::Sides)),
             Play::Range => Mode::Range,
+            Play::Drive => Mode::Drive,
         }
     }
 }
@@ -283,6 +286,6 @@ mod tests {
     #[test]
     fn choices_go_around() {
         assert_eq!(next_of(&Hour::ALL, Hour::Day, 1), Hour::Night);
-        assert_eq!(next_of(&Play::ALL, Play::Everyone, -1), Play::Range);
+        assert_eq!(next_of(&Play::ALL, Play::Everyone, -1), Play::Drive);
     }
 }

@@ -18,7 +18,7 @@ impl FileDrawer {
             .map(PathBuf::from)
             .or_else(|| folder("HOME").map(|home| PathBuf::from(home).join(".config")))
             .unwrap_or_default();
-        Self(root.join("3dgame").join("impostazioni.txt"))
+        Self(root.join("Ariminum").join("impostazioni.txt"))
     }
 }
 

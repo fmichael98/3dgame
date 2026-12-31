@@ -2,6 +2,7 @@
 
 use game_domain::grid::Area;
 use game_domain::math::yaw_of_bearing;
+use game_domain::streets::{Street, Streets};
 use game_domain::world::{Place, PlaceKind};
 use glam::{Vec2, Vec3};
 use serde::Deserialize;
@@ -12,6 +13,18 @@ struct File {
     partenza: Point,
     sole: Sun,
     luoghi: Vec<Named>,
+    #[serde(default)]
+    strade: Vec<Road>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Road {
+    nome: Option<String>,
+    #[serde(default)]
+    tipo: String,
+    #[serde(default)]
+    larghezza: f32,
+    punti: Vec<f32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -51,7 +64,7 @@ struct View {
 }
 
 /// What the file tells.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Places {
     /// The rectangle of the city, without the lawn up to the horizon.
     pub bounds: Area,
@@ -61,6 +74,20 @@ pub struct Places {
     pub towards_sun: Vec3,
     /// The places with a name.
     pub places: Vec<Place>,
+    /// The streets, by their middle line.
+    pub streets: Streets,
+}
+
+impl Road {
+    fn street(self) -> Option<Street> {
+        // Where a car goes; what we do not know yet is not for cars.
+        let wide = self.larghezza >= 2.6;
+        let kind = self.tipo.as_str();
+        let drivable = matches!(kind, "principale" | "locale" | "servizio" | "pedonale");
+        let (points, _) = self.punti.as_chunks::<2>();
+        let line = points.iter().copied().map(Vec2::from).collect();
+        Street::new(self.nome, line, drivable && wide)
+    }
 }
 
 /// Reads the file.
@@ -89,5 +116,6 @@ pub fn read(text: &[u8]) -> Result<Places, serde_json::Error> {
                 yaw: yaw_of_bearing(one.guarda_da.bussola_gradi),
             })
             .collect(),
+        streets: Streets::new(file.strade.into_iter().filter_map(Road::street).collect()),
     })
 }

@@ -6,6 +6,7 @@ use glam::{Vec2, Vec3};
 use crate::math::to_world;
 use crate::matter::Matter;
 use crate::solid::{Block, Solid};
+use crate::streets::{Street, Streets};
 use crate::walkable::{Against, Datum, Floor, FreePlaces, Obstacle, Sides, Terrain, Walkable};
 use crate::world::{Place, PlaceKind, World};
 
@@ -115,11 +116,19 @@ fn pane(corners: [Vec3; 4], matter: Matter, into: &mut (Vec<Vec3>, Vec<([u32; 3]
 }
 
 /// The yard with what is drawn of it.
-///
+pub fn world() -> World {
+    drawn(None)
+}
+
+/// The same, with a vault over the road from here to the east.
+pub fn vaulted(from: f32) -> World {
+    drawn(Some(from))
+}
+
 /// # Panics
 /// Never: the numbers are written here.
 #[expect(clippy::expect_used, reason = "constants of a test yard")]
-pub fn world() -> World {
+fn drawn(vault: Option<f32>) -> World {
     let mut drawn = (Vec::new(), Vec::new());
     let mut lay = |south: f32, north: f32, height: f32, matter: Matter| {
         let corners = [(-HALF, south), (HALF, south), (HALF, north), (-HALF, north)]
@@ -134,6 +143,11 @@ pub fn world() -> World {
     let front = [(8.0, 0.0), (-8.0, 0.0), (-8.0, 9.0), (8.0, 9.0)]
         .map(|(north, height)| to_world(Vec2::new(10.0, north), height));
     pane(front, Matter::Plaster, &mut drawn);
+    if let Some(from) = vault {
+        let over = [(from, -25.0), (from, -15.0), (HALF, -15.0), (HALF, -25.0)]
+            .map(|(east, north)| to_world(Vec2::new(east, north), 4.5));
+        pane(over, Matter::Plaster, &mut drawn);
+    }
     let block = Block::new(drawn.0, drawn.1).expect("sound triangles");
     let place = Place {
         name: "Piazza di prova".to_owned(),
@@ -142,5 +156,35 @@ pub fn world() -> World {
         seen_from: Vec2::new(0.0, -10.0),
         yaw: 0.0,
     };
+    let road = vec![Vec2::new(-28.0, -20.0), Vec2::new(28.0, -20.0)];
+    let road = Street::new(Some("Via di prova".to_owned()), road, true);
     World::new(yard(), Solid::new(vec![block]), vec![place], Vec2::ZERO)
+        .with_streets(Streets::new(road.into_iter().collect()))
+}
+
+/// A sheet of asphalt five kilometres wide with nothing on it.
+pub fn plain() -> World {
+    slope(0.0)
+}
+
+/// The same, going up towards north by this much for every metre.
+///
+/// # Panics
+/// Never: the numbers are written here.
+#[expect(clippy::expect_used, reason = "constants of a test yard")]
+pub fn slope(steep: f32) -> World {
+    let half = 5000.0;
+    let corner = Vec2::splat(-half);
+    let heights = [-1.0, 0.0, 1.0]
+        .iter()
+        .flat_map(|north| [north * half * steep; 3]);
+    let ground = Terrain::new(corner, half, 3, 3, heights.collect()).expect("a flat ground");
+    let free = FreePlaces::new(corner, half, &[vec![true; 2], vec![true; 2]]).expect("squares");
+    let mut drawn = (Vec::new(), Vec::new());
+    let corners = [(-half, -half), (half, -half), (half, half), (-half, half)]
+        .map(|(east, north)| to_world(Vec2::new(east, north), north * steep));
+    pane(corners, Matter::Asphalt, &mut drawn);
+    let block = Block::new(drawn.0, drawn.1).expect("sound triangles");
+    let walkable = Walkable::new(ground, Vec::new(), Vec::new(), free, 0.3);
+    World::new(walkable, Solid::new(vec![block]), Vec::new(), Vec2::ZERO)
 }

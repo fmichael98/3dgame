@@ -141,6 +141,7 @@ fn spawn(
 ) {
     let body = &fonts.body;
     let range = session.0.range().is_some();
+    let driving = session.0.drive().is_some();
     commands
         .spawn((DespawnOnExit(Screen::Playing), Overlay, whole()))
         .with_children(|screen| {
@@ -190,9 +191,20 @@ fn spawn(
                 },
                 children![(written(body, 18.0, palette::DUST, ""), Line::Numbers)],
             ));
-            magazine(screen, &fonts);
+            if !driving {
+                magazine(screen, &fonts);
+            }
             if config.capture.is_none() {
-                lay_the_keys(screen, &fonts, range);
+                let keys: Vec<_> = match (range, driving) {
+                    (_, true) => text::DRIVE_KEYS.to_vec(),
+                    (true, _) => text::KEYS
+                        .iter()
+                        .chain(&text::RANGE_KEYS)
+                        .copied()
+                        .collect(),
+                    _ => text::KEYS.to_vec(),
+                };
+                lay_the_keys(screen, &fonts, &keys);
             }
         });
 }
@@ -263,27 +275,42 @@ fn magazine(screen: &mut ChildSpawnerCommands<'_>, fonts: &Fonts) {
         });
 }
 
-fn lay_the_keys(screen: &mut ChildSpawnerCommands<'_>, fonts: &Fonts, range: bool) {
+fn lay_the_keys(
+    screen: &mut ChildSpawnerCommands<'_>,
+    fonts: &Fonts,
+    keys: &[(&'static str, &'static str)],
+) {
     screen
         .spawn((
             Keys,
             Node {
                 position_type: PositionType::Absolute,
                 width: percent(100),
-                bottom: px(34),
-                padding: UiRect::axes(px(400), px(0)),
-                flex_wrap: FlexWrap::Wrap,
+                bottom: px(26),
+                padding: UiRect::axes(px(380), px(0)),
                 justify_content: JustifyContent::Center,
-                column_gap: px(20),
-                row_gap: px(9),
                 ..default()
             },
         ))
-        .with_children(|row| {
-            let more = if range { &text::RANGE_KEYS[..] } else { &[] };
-            for (key, does) in text::KEYS.iter().chain(more) {
-                row.spawn(key_cap(fonts, key, does));
-            }
+        .with_children(|middle| {
+            middle
+                .spawn((
+                    Node {
+                        padding: UiRect::axes(px(20), px(12)),
+                        flex_wrap: FlexWrap::Wrap,
+                        justify_content: JustifyContent::Center,
+                        column_gap: px(20),
+                        row_gap: px(9),
+                        border_radius: BorderRadius::all(px(10)),
+                        ..default()
+                    },
+                    BackgroundColor(palette::SHADE),
+                ))
+                .with_children(|row| {
+                    for (key, does) in keys {
+                        row.spawn(key_cap(fonts, key, does));
+                    }
+                });
         });
 }
 
@@ -411,7 +438,8 @@ fn cross(
     // How many design pixels an angle is, in the middle of the screen.
     let gap =
         session.0.spread().tan() / (field_of_view(&choices) / 2.0).tan() * DESIGN_HEIGHT / 2.0;
-    let seen = if paused.0 || !session.0.player().is_up() {
+    let away = paused.0 || !session.0.player().is_up() || session.0.drive().is_some();
+    let seen = if away {
         0.0
     } else {
         (1.0 - aim * 2.0).clamp(0.0, 1.0)

@@ -476,6 +476,21 @@ impl Walkable {
     }
 
     /// Where a body goes to be free of one obstacle; `None` if it already is.
+    /// Everything that pushes a round thing away, each on its own: for what
+    /// is not a body and must know where it is hit.
+    pub fn pushes(&self, at: Vec2, thing: Stature, mut tell: impl FnMut(Vec2)) {
+        let ground = self.terrain.height_at(at);
+        let near = Area::square(at, thing.radius + self.rescue);
+        for index in self.obstacle_grid.near(near) {
+            let obstacle = &self.obstacles[index];
+            if obstacle.stops(thing, ground)
+                && let Some(freed) = self.free_of(obstacle, at, thing.radius)
+            {
+                tell(freed - at);
+            }
+        }
+    }
+
     fn free_of(&self, obstacle: &Obstacle, at: Vec2, radius: f32) -> Option<Vec2> {
         let radius = match obstacle.against {
             Against::Body => radius,

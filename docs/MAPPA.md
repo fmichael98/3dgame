@@ -2,14 +2,15 @@
 
 Il gioco legge il **pacchetto** della mappa, formato **1**. Il contratto è in
 `docs/PACCHETTO.md`, `docs/CAMMINABILITA.md` e `docs/MATERIALI.md` della repo
-`fmichael98/rimini`, ramo `insieme`.
+pubblica `fmichael98/Rimini3D`, ramo `main` (fino al 31/12/2026 la mappa stava in
+`fmichael98/rimini`, ramo `insieme`).
 
-**Ultima mappa provata: commit `a98f32a`, 31/12/2026.** Lo stesso commit è in
+**Ultima mappa provata: commit `d767280` di `Rimini3D`, 31/12/2026.** Lo stesso commit è in
 `mappa-commit.txt`, che legge il flusso di Windows.
 
 ## Farsi il pacchetto
 
-Dalla cartella della repo `rimini`, senza cambiare niente lì dentro:
+Dalla cartella della repo `Rimini3D`, senza cambiare niente lì dentro:
 
 ```sh
 scripts/pacchetto_mappa.sh /una/cartella/fuori      # oppure --leggera /una/cartella

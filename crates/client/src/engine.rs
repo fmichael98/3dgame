@@ -1,0 +1,200 @@
+//! The voice of the car: the engine, the tyres on the ground and when they
+//! slide. Loops made here from numbers, bent as the car goes; and what it
+//! hits.
+
+use bevy::audio::{AudioSource, Volume};
+use bevy::prelude::*;
+use game_app::domain::matter::Matter;
+use game_app::domain::rng::DetRng;
+
+use crate::car::is_driving;
+use crate::flow::{Paused, Screen, Session, Step};
+use crate::sound::{RATE, Wave};
+
+/// The revs the loop of the engine is made at, those of an engine that
+/// nobody asks anything, and the most, in turns a minute.
+const MADE_AT: f32 = 1800.0;
+const IDLE: f32 = 850.0;
+const MOST: f32 = 4300.0;
+
+/// A loop, and what it is of.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+enum Loop {
+    Engine,
+    Road,
+    Skid,
+}
+
+/// The loops, ready.
+#[derive(Resource, Debug)]
+struct Loops([(Loop, Handle<AudioSource>); 3]);
+
+/// Revs and throttle as they are heard: they do not jump.
+#[derive(Resource, Debug, Default)]
+struct Heard {
+    revs: f32,
+    gas: f32,
+}
+
+/// See the [module docs](self).
+#[derive(Debug)]
+pub struct EnginePlugin;
+
+impl Plugin for EnginePlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<Heard>()
+            .add_systems(OnExit(Screen::Loading), make)
+            .add_systems(OnEnter(Screen::Playing), start.run_if(is_driving))
+            .add_systems(
+                Update,
+                bend.in_set(Step::View)
+                    .run_if(in_state(Screen::Playing))
+                    .run_if(is_driving),
+            );
+    }
+}
+
+/// Four cylinders, two seconds long: whole turns, so that it closes on itself.
+fn engine() -> AudioSource {
+    let mut rng = DetRng::new(0xD_1E5E1);
+    // A cylinder fires every half turn; each a little different.
+    let half_turn = MADE_AT / 60.0 / 2.0;
+    let voices: Vec<(f32, f32, f32)> = (1..=40)
+        .map(|order| {
+            let order = order as f32;
+            // The four of them together are the loudest, and their multiples.
+            let whole = order % 4.0 == 0.0;
+            let loud = if whole { 1.0 } else { 0.16 } / (1.0 + order * 0.11);
+            let turn = rng.between(0.0, core::f32::consts::TAU);
+            (order * half_turn, loud, turn)
+        })
+        .collect();
+    let count = RATE as usize * 2;
+    let clatter = rounded(&mut rng, count, 900.0, 3800.0);
+    let samples = (0..count).map(|at| {
+        let time = at as f32 / RATE as f32;
+        let hum: f32 = voices
+            .iter()
+            .map(|(pitch, loud, turn)| loud * (time * pitch * core::f32::consts::TAU + turn).sin())
+            .sum();
+        // The diesel knocks at every firing.
+        let fired = (time * half_turn * 4.0).fract();
+        hum * 0.42 + clatter[at] * (-fired * 7.0).exp() * 0.8
+    });
+    Wave(samples.collect()).looped(0.9)
+}
+
+/// Noise between two pitches that ends where it begins.
+fn rounded(rng: &mut DetRng, count: usize, low: f32, high: f32) -> Vec<f32> {
+    let blend = RATE as usize / 5;
+    let part = |tone: f32| 1.0 - (-core::f32::consts::TAU * tone / RATE as f32).exp();
+    let (up, down) = (part(high), part(low));
+    let (mut soft, mut slow) = (0.0, 0.0);
+    let long: Vec<f32> = (0..count + blend)
+        .map(|_| {
+            soft += (rng.between(-1.0, 1.0) - soft) * up;
+            slow += (soft - slow) * down;
+            soft - slow
+        })
+        .collect();
+    (0..count)
+        .map(|at| {
+            let in_the_end = at as f32 / blend as f32;
+            if in_the_end < 1.0 {
+                long[at] * in_the_end.sqrt() + long[count + at] * (1.0 - in_the_end).sqrt()
+            } else {
+                long[at]
+            }
+        })
+        .collect()
+}
+
+fn make(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) {
+    let mut rng = DetRng::new(0x60_77A);
+    let count = RATE as usize * 3;
+    let road = Wave(rounded(&mut rng, count, 40.0, 420.0)).looped(0.8);
+    let howl = rounded(&mut rng, count, 700.0, 1900.0);
+    let skid = howl.into_iter().enumerate().map(|(at, noise)| {
+        // A rubbery tone under the hiss: whole turns in three seconds.
+        let time = at as f32 / RATE as f32;
+        let tone = (time * 930.0 * core::f32::consts::TAU).sin();
+        noise + tone * 0.05 * (1.0 + (time * 7.0 * core::f32::consts::TAU).sin() * 0.5)
+    });
+    let skid = Wave(skid.collect()).looped(0.8);
+    commands.insert_resource(Loops([
+        (Loop::Engine, sources.add(engine())),
+        (Loop::Road, sources.add(road)),
+        (Loop::Skid, sources.add(skid)),
+    ]));
+}
+
+fn start(mut commands: Commands, loops: Res<Loops>, mut heard: ResMut<Heard>) {
+    *heard = Heard {
+        revs: IDLE,
+        gas: 0.0,
+    };
+    for (of, sound) in &loops.0 {
+        commands.spawn((
+            *of,
+            DespawnOnExit(Screen::Playing),
+            AudioPlayer(sound.clone()),
+            PlaybackSettings {
+                volume: Volume::SILENT,
+                ..PlaybackSettings::LOOP
+            },
+        ));
+    }
+}
+
+fn bend(
+    session: Res<Session>,
+    paused: Res<Paused>,
+    time: Res<Time>,
+    global: Res<GlobalVolume>,
+    mut heard: ResMut<Heard>,
+    mut loops: Query<(&Loop, &mut AudioSink)>,
+) {
+    let Some(drive) = session.0.drive() else {
+        return;
+    };
+    let car = drive.car();
+    let soft = |pace: f32| 1.0 - (-pace * time.delta_secs()).exp();
+    let revs = (IDLE + (MOST - IDLE) * car.gear().1).max(IDLE + 900.0 * car.gas());
+    heard.revs += (revs - heard.revs) * soft(9.0);
+    heard.gas += (car.gas() - heard.gas) * soft(8.0);
+    let fast = (car.velocity().length() / 40.0).min(1.0);
+    let dry = car.wheels()[0].matter() != Some(Matter::Water);
+    for (of, mut sink) in &mut loops {
+        let (loud, pitch) = match of {
+            _ if paused.0 => (0.0, 1.0),
+            Loop::Engine => {
+                let high = heard.revs / MOST;
+                let loud = 0.10 + 0.16 * heard.gas + 0.14 * high;
+                (loud, heard.revs / MADE_AT)
+            }
+            Loop::Road => (0.42 * fast.sqrt() * fast.min(1.0), 0.8 + 0.7 * fast),
+            Loop::Skid if dry => (0.34 * car.sliding(), 0.85 + 0.35 * fast),
+            Loop::Skid => (0.0, 1.0),
+        };
+        sink.set_volume(Volume::Linear(loud) * global.volume);
+        sink.set_speed(pitch.clamp(0.3, 3.0));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_loop_closes_on_itself() {
+        let noise = rounded(&mut DetRng::new(3), 44_100, 200.0, 2000.0);
+        let step = |a: f32, b: f32| (a - b).abs();
+        let usual: f32 = noise
+            .windows(2)
+            .map(|pair| step(pair[0], pair[1]))
+            .fold(0.0, f32::max);
+        let seam = step(noise[0], noise[noise.len() - 1]);
+        assert!(seam <= usual, "{seam} against {usual}");
+        assert_eq!(engine().bytes.len(), 44 + 4 * 44_100);
+    }
+}

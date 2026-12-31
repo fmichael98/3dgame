@@ -20,6 +20,7 @@ use crate::config::Choices;
 use crate::flow::{Happened, Screen, Seen, Session, Step};
 use crate::hud::Overlay;
 use crate::look::{Fonts, palette, written};
+use crate::pad;
 use crate::scene::{self, field_of_view};
 
 /// Metres of a square of the chart.
@@ -220,6 +221,7 @@ fn draw(
     choices: Res<Choices>,
     heard: Res<Heard>,
     keys: Res<ButtonInput<KeyCode>>,
+    pads: Query<&Gamepad>,
     sheet: Res<Sheet>,
     eyes: Single<&Transform, With<scene::Camera>>,
     window: Single<&Window>,
@@ -230,19 +232,20 @@ fn draw(
     mut papers: ResMut<Assets<Paper>>,
 ) {
     let game = &session.0;
-    let large = usize::from(keys.pressed(KeyCode::KeyM));
+    let asked = keys.pressed(KeyCode::KeyM) || pad::held(&pads, GamepadButton::Select);
+    let large = usize::from(asked);
     let at = seen.between(time.overstep_fraction()).at;
     let middle = Vec2::new(at.x, -at.z);
-    // Turned as the picture is, not as the last step was.
+    // Turned as the picture is, not as the last step was; in a car, as it
+    // goes: one looks around without turning the map.
+    let pose = seen.car(time.overstep_fraction());
     let ahead = eyes.forward();
-    let up = (-ahead.x).atan2(-ahead.z);
+    let up = pose.map_or_else(|| (-ahead.x).atan2(-ahead.z), |pose| pose.yaw);
+    // The faster, the farther one sees.
+    let speed = game.drive().map_or(0.0, |drive| drive.car().speed().abs());
+    let reach = REACH[large] + speed * 3.0 * (1 - large) as f32;
     let tall = TALL[large] * scale.0;
-    let mut fresh = sheet.around(
-        middle,
-        (REACH[large], up),
-        (WIDE[large], tall),
-        ROUND[large],
-    );
+    let mut fresh = sheet.around(middle, (reach, up), (WIDE[large], tall), ROUND[large]);
     fresh.numbers.shape.y = field_of_view(&choices) * window.width() / window.height();
     fresh.numbers.people = people(game, &heard, middle);
     let (paper, mut node) = map.into_inner();
@@ -266,7 +269,9 @@ fn draw(
     };
     node.set_if_neq(place);
     // The large one covers it.
-    let name = game.nearest_place().filter(|_| large == 0);
+    let street = game.drive().and_then(|drive| drive.street(game.world()));
+    let name = street.or_else(|| game.nearest_place());
+    let name = name.filter(|_| large == 0);
     let name = name.unwrap_or_default();
     if words.0 != name {
         name.clone_into(&mut words.0);

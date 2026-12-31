@@ -1,0 +1,132 @@
+//! The game pad: what its sticks, triggers and buttons ask. For the car and
+//! for the pages; on foot one plays with keys and mouse.
+
+use core::time::Duration;
+
+use bevy::input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest};
+use bevy::prelude::*;
+use game_app::domain::car::Bump;
+use game_app::domain::drive::DriveEvent;
+use game_app::session::Event;
+
+use crate::flow::{Happened, Screen, Step};
+
+/// How far a stick is moved before it counts in a page.
+const FLICK: f32 = 0.6;
+
+/// What the pads ask of the car, all together.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Driving {
+    /// To the right (+) or to the left (−).
+    pub steer: f32,
+    /// Accelerator minus brake.
+    pub gas: f32,
+    /// The hand brake is held.
+    pub hand_brake: bool,
+    /// Where one looks around: right and up.
+    pub look: Vec2,
+}
+
+/// A stick is finer around its middle than at its end.
+fn fine(pushed: f32) -> f32 {
+    pushed.signum() * pushed.abs().powf(1.6)
+}
+
+/// Reads every pad there is.
+pub fn driving(pads: &Query<&Gamepad>) -> Driving {
+    let mut asked = Driving::default();
+    for pad in pads {
+        let trigger = |button: GamepadButton, axis: GamepadAxis| {
+            let pulled = pad.get(button).unwrap_or(0.0);
+            pulled.max(pad.get(axis).unwrap_or(0.0)).clamp(0.0, 1.0)
+        };
+        asked.steer += fine(pad.left_stick().x) + pad.dpad().x;
+        asked.gas += trigger(GamepadButton::RightTrigger2, GamepadAxis::RightZ)
+            - trigger(GamepadButton::LeftTrigger2, GamepadAxis::LeftZ);
+        asked.hand_brake |= pad.pressed(GamepadButton::South);
+        asked.look += pad.right_stick();
+    }
+    asked
+}
+
+/// Whether a button has just been pressed on any pad.
+pub fn pressed(pads: &Query<&Gamepad>, button: GamepadButton) -> bool {
+    pads.iter().any(|pad| pad.just_pressed(button))
+}
+
+/// Whether a button is held on any pad.
+pub fn held(pads: &Query<&Gamepad>, button: GamepadButton) -> bool {
+    pads.iter().any(|pad| pad.pressed(button))
+}
+
+/// Where the cross or a stick has just been flicked in a page: right and up.
+/// `last` is where it was.
+pub fn flicked(pads: &Query<&Gamepad>, last: &mut IVec2) -> IVec2 {
+    let far = |value: f32| {
+        if value.abs() < FLICK {
+            0
+        } else {
+            value.signum() as i32
+        }
+    };
+    let now = pads.iter().fold(IVec2::ZERO, |now, pad| {
+        let stick = pad.left_stick() + pad.dpad();
+        now + IVec2::new(far(stick.x), far(stick.y))
+    });
+    let now = now.signum();
+    let fresh = |now: i32, last: i32| if now == last { 0 } else { now };
+    let flick = IVec2::new(fresh(now.x, last.x), fresh(now.y, last.y));
+    *last = now;
+    flick
+}
+
+/// See the [module docs](self).
+#[derive(Debug)]
+pub struct PadPlugin;
+
+impl Plugin for PadPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            shake.in_set(Step::View).run_if(in_state(Screen::Playing)),
+        );
+    }
+}
+
+/// The hands feel what the car hits.
+fn shake(
+    pads: Query<Entity, With<Gamepad>>,
+    mut happened: MessageReader<Happened>,
+    mut rumble: MessageWriter<GamepadRumbleRequest>,
+) {
+    for Happened(event) in happened.read() {
+        let (strong, millis) = match event {
+            Event::Drive(DriveEvent::Bump(Bump::Wall(speed))) => (speed / 12.0, 260),
+            Event::Drive(DriveEvent::Bump(Bump::Ground(speed))) => (speed / 9.0, 140),
+            Event::Drive(DriveEvent::Splash) => (0.6, 400),
+            _ => continue,
+        };
+        let strong = strong.clamp(0.0, 1.0);
+        for gamepad in &pads {
+            rumble.write(GamepadRumbleRequest::Add {
+                duration: Duration::from_millis(millis),
+                intensity: GamepadRumbleIntensity {
+                    strong_motor: strong,
+                    weak_motor: strong * 0.6,
+                },
+                gamepad,
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_stick_is_finer_in_the_middle_and_whole_at_the_end() {
+        assert_eq!((fine(0.0), fine(1.0), fine(-1.0)), (0.0, 1.0, -1.0));
+        assert!(fine(0.5) < 0.4 && fine(-0.5) > -0.4);
+    }
+}

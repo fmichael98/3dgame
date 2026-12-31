@@ -13,6 +13,8 @@
 //! * [`fighter`] — somebody with a body, guns and a life to lose;
 //! * [`skirmish`] — the second mode, a match; [`mind`] — who plays it
 //!   without a person, finding the way with [`nav`];
+//! * [`car`] — a car with its weight, tyres and springs; [`drive`] — going
+//!   around in it, along the [`streets`];
 //! * [`event`] — what happened in a step, for eyes and ears;
 //! * [`matter`] — what things are made of, for whatever hits them;
 //! * [`math`], [`rng`], [`units`], [`grid`] — the tools of the above.
@@ -20,6 +22,8 @@
 extern crate alloc;
 
 pub mod body;
+pub mod car;
+pub mod drive;
 pub mod event;
 pub mod fighter;
 pub mod grid;
@@ -31,6 +35,7 @@ pub mod range;
 pub mod rng;
 pub mod skirmish;
 pub mod solid;
+pub mod streets;
 pub mod target;
 pub mod units;
 pub mod walkable;

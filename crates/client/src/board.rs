@@ -639,8 +639,8 @@ fn write(
                 let words = match column {
                     Column::Place => format!("{}", at + 1),
                     Column::Name => text::fighter(who).to_owned(),
-                    Column::Downs => format!("{} a terra", tally.downs),
-                    Column::Falls => format!("{} cadute", tally.falls),
+                    Column::Downs => text::kills(tally.downs),
+                    Column::Falls => text::deaths(tally.falls),
                 };
                 (words, colour_of(game, who))
             }

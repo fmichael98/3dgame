@@ -85,6 +85,7 @@ fn act(config: Res<ClientConfig>, session: Res<Session>, mut asked: ResMut<Asked
             asked.pressed.start = phase == Some(Phase::Practice);
         }
         Script::Bot => play_alone(&session, &mut asked),
+        Script::Drive => drive_along(&session, &mut asked),
     }
 }
 
@@ -141,6 +142,16 @@ fn play_alone(session: &Session, asked: &mut Asked) {
     moves.forward = Axis::default();
     hands.aim = true;
     hands.trigger = turn.abs() < 0.02;
+}
+
+/// Keeps to the middle of the streets, at the pace of a town.
+fn drive_along(session: &Session, asked: &mut Asked) {
+    let game = &session.0;
+    let Some(drive) = game.drive() else { return };
+    let car = drive.car();
+    asked.held.pedals = drive.along_the_street(game.world(), 13.0);
+    // Stuck: as a person would, one asks for the road.
+    asked.pressed.back = car.wheels().iter().all(|wheel| !wheel.is_down());
 }
 
 fn capture(
