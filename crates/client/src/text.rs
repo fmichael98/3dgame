@@ -300,12 +300,35 @@ pub fn subline(phase: Phase) -> String {
     }
 }
 
+/// How many somebody brought down, on the board.
+pub fn kills(count: u32) -> String {
+    counted(count, "kill", "kills")
+}
+
+/// How many times somebody was brought down, on the board.
+pub fn deaths(count: u32) -> String {
+    counted(count, "death", "deaths")
+}
+
+fn counted(count: u32, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
+}
+
 #[cfg(test)]
 mod tests {
     use game_app::domain::skirmish::MOST;
     use game_app::domain::units::Ticks;
 
     use super::*;
+
+    #[test]
+    fn the_board_counts_kills_and_deaths() {
+        assert_eq!((kills(3), kills(1)), ("3 kills".into(), "1 kill".into()));
+        assert_eq!(
+            (deaths(0), deaths(1)),
+            ("0 deaths".into(), "1 death".into())
+        );
+    }
 
     #[test]
     fn everybody_has_a_name_of_their_own() {
