@@ -37,6 +37,7 @@ pub mod input;
 pub mod loading;
 pub mod look;
 pub mod models;
+pub mod night;
 pub mod scene;
 pub mod sound;
 pub mod targets;
@@ -94,6 +95,7 @@ pub fn run(source: Box<dyn CitySource>, config: ClientConfig) -> AppExit {
         .add_plugins((
             flow::FlowPlugin,
             scene::ScenePlugin,
+            night::NightPlugin,
             loading::LoadingPlugin,
             input::InputPlugin,
             gun::GunPlugin,

@@ -7,7 +7,7 @@ use crate::math::to_world;
 use crate::matter::Matter;
 use crate::solid::{Block, Solid};
 use crate::walkable::{Against, Datum, Floor, FreePlaces, Obstacle, Sides, Terrain, Walkable};
-use crate::world::{Place, World};
+use crate::world::{Place, PlaceKind, World};
 
 /// The first of two steps; the second is one metre to the east.
 pub const STEPS_AT: Vec2 = Vec2::new(-10.0, 10.0);
@@ -124,6 +124,7 @@ pub fn world() -> World {
     let block = Block::new(drawn.0, drawn.1).expect("sound triangles");
     let place = Place {
         name: "Piazza di prova".to_owned(),
+        kind: PlaceKind::Square,
         at: Vec2::ZERO,
         seen_from: Vec2::new(0.0, -10.0),
         yaw: 0.0,

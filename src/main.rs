@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
-use game_client::config::Script;
+use game_client::config::{Hour, Script};
 use game_client::{Capture, ClientConfig, Quality, Viewpoint, WindowChoice};
 use game_map::Package;
 
@@ -45,6 +45,9 @@ struct Cli {
     /// Qualità grafica.
     #[arg(long, value_enum, default_value_t = QualityArg::High)]
     quality: QualityArg,
+    /// L'ora: di notte o di giorno.
+    #[arg(long, value_enum, default_value_t = HourArg::Notte)]
+    hour: HourArg,
     /// Fa saltare alla scheda ciò che sta dietro una casa (in prova: con
     /// Bevy 0.20 ciò che si muove a tratti sparisce).
     #[arg(long)]
@@ -75,6 +78,12 @@ enum QualityArg {
     Low,
     Medium,
     High,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum HourArg {
+    Notte,
+    Giorno,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -160,6 +169,10 @@ fn main() -> ExitCode {
             QualityArg::Low => Quality::Low,
             QualityArg::Medium => Quality::Medium,
             QualityArg::High => Quality::High,
+        },
+        hour: match cli.hour {
+            HourArg::Notte => Hour::Night,
+            HourArg::Giorno => Hour::Day,
         },
         skip_hidden: cli.skip_hidden,
         place: cli.place,

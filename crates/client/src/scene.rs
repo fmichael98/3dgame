@@ -1,28 +1,19 @@
-//! The eyes and the light: the camera, the sky and the sun.
+//! The eyes: the camera, and the sun or moon it sees by (`night` says how).
 
 use bevy::anti_alias::fxaa::Fxaa;
 use bevy::anti_alias::smaa::Smaa;
 use bevy::anti_alias::taa::TemporalAntiAliasing;
-use bevy::camera::{Exposure, Hdr};
+use bevy::camera::Hdr;
 use bevy::core_pipeline::prepass::DepthPrepass;
 use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::light::atmosphere::ScatteringMedium;
-use bevy::light::light_consts::lux;
-use bevy::light::{
-    Atmosphere, AtmosphereEnvironmentMapLight, CascadeShadowConfigBuilder,
-    DirectionalLightShadowMap, SunDisk,
-};
-use bevy::pbr::{
-    AtmosphereSettings, ContactShadows, DistanceFog, FogFalloff, ScreenSpaceAmbientOcclusion,
-};
-use bevy::post_process::bloom::Bloom;
+use bevy::light::DirectionalLightShadowMap;
+use bevy::pbr::{ContactShadows, ScreenSpaceAmbientOcclusion};
 use bevy::prelude::*;
 use bevy::render::occlusion_culling::OcclusionCulling;
 use bevy::render::view::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use game_app::domain::body::PITCH_LIMIT;
 use game_app::domain::math::lerp;
 
-use crate::city::TowardsSun;
 use crate::config::{ClientConfig, Quality};
 use crate::flow::{Asked, Paused, Screen, Seen, Session, Step};
 use crate::look::palette;
@@ -31,21 +22,13 @@ use crate::look::palette;
 #[derive(Component, Debug)]
 pub struct Camera;
 
-/// The sun.
+/// The sun, or the moon.
 #[derive(Component, Debug)]
-struct Sun;
+pub struct Sun;
 
 /// Vertical field of view at the hip and with the sights at the eye.
 pub const FIELD_OF_VIEW: f32 = 1.02;
 const AIMED_VIEW: f32 = 0.74;
-/// Light of the sun without an atmosphere to filter it, in lux.
-const PLAIN_SUNLIGHT: f32 = 11_000.0;
-/// Light thrown back into the shade by sunlit walls, under a real sky.
-const BOUNCED_LIGHT: f32 = 1_700.0;
-/// Light of the sky without an atmosphere to give it.
-const PLAIN_SKYLIGHT: f32 = 1_600.0;
-/// The exposure of a sunny day.
-const EXPOSURE: f32 = 13.55;
 
 /// See the [module docs](self).
 #[derive(Debug)]
@@ -66,7 +49,6 @@ impl Plugin for ScenePlugin {
                 },
             })
             .add_systems(Startup, setup)
-            .add_systems(OnEnter(Screen::Playing), turn_the_sun)
             .add_systems(
                 Update,
                 look.in_set(Step::View).run_if(in_state(Screen::Playing)),
@@ -74,11 +56,7 @@ impl Plugin for ScenePlugin {
     }
 }
 
-fn setup(
-    mut commands: Commands,
-    config: Res<ClientConfig>,
-    mut mediums: ResMut<Assets<ScatteringMedium>>,
-) {
+fn setup(mut commands: Commands, config: Res<ClientConfig>) {
     let quality = config.quality;
     let real_sky = quality != Quality::Low;
     let mut camera = commands.spawn((
@@ -97,24 +75,12 @@ fn setup(
         Tonemapping::TonyMcMapface,
         Transform::from_xyz(0.0, 40.0, 0.0),
     ));
+    // Sky, exposure and fog are of the hour: see `night`.
     if real_sky {
-        camera.insert((
-            AtmosphereSettings::default(),
-            AtmosphereEnvironmentMapLight::default(),
-            Exposure { ev100: EXPOSURE },
-            grading(),
-            Bloom::NATURAL,
-            DepthPrepass,
-        ));
+        camera.insert((grading(), DepthPrepass));
         if config.skip_hidden {
             camera.insert(OcclusionCulling);
         }
-    } else {
-        camera.insert(DistanceFog {
-            color: Color::srgb(0.72, 0.8, 0.9),
-            falloff: FogFalloff::from_visibility_squared(2600.0),
-            ..default()
-        });
     }
     match quality {
         Quality::Low => {
@@ -132,50 +98,15 @@ fn setup(
         }
     }
 
-    let mut sun = commands.spawn((
+    commands.spawn((
         DirectionalLight {
             shadow_maps_enabled: real_sky,
             contact_shadows_enabled: quality == Quality::High,
-            illuminance: if real_sky {
-                lux::RAW_SUNLIGHT
-            } else {
-                PLAIN_SUNLIGHT
-            },
             ..default()
         },
         Sun,
-        CascadeShadowConfigBuilder {
-            num_cascades: if quality == Quality::High { 4 } else { 3 },
-            first_cascade_far_bound: 12.0,
-            maximum_distance: if quality == Quality::High {
-                280.0
-            } else {
-                160.0
-            },
-            ..default()
-        }
-        .build(),
-        Transform::from_xyz(0.3, 1.0, 0.4).looking_at(Vec3::ZERO, Vec3::Y),
     ));
-    if real_sky {
-        sun.insert(SunDisk::EARTH);
-        commands.spawn(Atmosphere::earth(
-            mediums.add(ScatteringMedium::earth(256, 256)),
-        ));
-        // The sky lights the shade; a little warm light stands for what
-        // sunlit walls throw back, or shade would be blue.
-        commands.insert_resource(GlobalAmbientLight {
-            color: Color::srgb(1.0, 0.93, 0.82),
-            brightness: BOUNCED_LIGHT,
-            ..default()
-        });
-    } else {
-        commands.insert_resource(GlobalAmbientLight {
-            color: Color::srgb(0.8, 0.88, 1.0),
-            brightness: PLAIN_SKYLIGHT,
-            ..default()
-        });
-    }
+    commands.init_resource::<GlobalAmbientLight>();
 }
 
 /// A little more contrast and colour than the plain curve gives.
@@ -194,10 +125,6 @@ fn grading() -> ColorGrading {
         midtones: section,
         highlights: section,
     }
-}
-
-fn turn_the_sun(towards: Res<TowardsSun>, mut sun: Single<&mut Transform, With<Sun>>) {
-    sun.look_to(-towards.0, Vec3::Y);
 }
 
 /// Puts the camera where the eyes are.

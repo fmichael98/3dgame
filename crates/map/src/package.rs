@@ -9,8 +9,8 @@ use game_domain::world::World;
 use serde::Deserialize;
 
 use crate::glb::{self, Glb, GlbError};
-use crate::places;
 use crate::walk::{self, WalkError};
+use crate::{lights, places};
 
 /// The version of the format we read. A larger one may mean other things
 /// with the same names: it is refused, not guessed.
@@ -113,6 +113,11 @@ impl Package {
             .and_then(|text| serde_json::from_slice::<Trees>(&text).ok())
             .and_then(|trees| trees.lontano_da_metri)
             .unwrap_or(FAR_FROM);
+        // Younger than the format: an older package is simply darker.
+        let lamps = match self.file("luci.json") {
+            Ok(text) => lights::read(&text).map_err(table("luci.json"))?,
+            Err(_) => Vec::new(),
+        };
         let pieces = city.pieces().map_err(drawn)?;
         let (crowns, trees) = glb::crowns(&city, far.as_ref()).map_err(drawn)?;
 
@@ -133,6 +138,7 @@ impl Package {
                 crowns,
                 trees,
                 far_from,
+                lamps,
                 towards_sun: told.towards_sun,
             },
             origin: Origin {

@@ -99,6 +99,39 @@ pub struct Tree {
     pub scale: Vec3,
 }
 
+/// Where a light of the night looks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Beam {
+    /// All around: a lamp on a pole.
+    Around,
+    /// Away from the wall it hangs on: a unit direction, level.
+    FromAWall(Vec3),
+    /// A floodlight: its axis, and half the angle of its cone (radians).
+    Cone {
+        /// Unit direction.
+        axis: Vec3,
+        /// Half the opening.
+        half: f32,
+    },
+}
+
+/// A light of the city at night.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lamp {
+    /// Where it is.
+    pub at: Vec3,
+    /// Where it looks.
+    pub beam: Beam,
+    /// Its colour (sRGB, from 0 to 1).
+    pub colour: [f32; 3],
+    /// From how far it is no longer seen on things, in metres: the farther,
+    /// the stronger.
+    pub reach: f32,
+    /// Whether something that shines is to be seen there. Some lights are
+    /// only guessed by the map, on poles that nobody has drawn.
+    pub shown: bool,
+}
+
 /// See the [module docs](self).
 #[derive(Debug, Clone, Default)]
 pub struct Scenery {
@@ -116,6 +149,8 @@ pub struct Scenery {
     pub leaves: Option<usize>,
     /// From how far the far crown takes over, in metres.
     pub far_from: f32,
+    /// The lights of the night.
+    pub lamps: Vec<Lamp>,
     /// Unit direction towards the sun the map suggests.
     pub towards_sun: Vec3,
 }

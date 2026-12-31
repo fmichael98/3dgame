@@ -12,11 +12,26 @@ use crate::walkable::{Stature, Support, Walkable};
 /// most (the map says 12 cm): so far down we look for the drawn asphalt.
 const DEEPEST_ROAD: f32 = 0.2;
 
+/// What a place is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PlaceKind {
+    /// A square.
+    Square,
+    /// A monument.
+    Monument,
+    /// A church.
+    Church,
+    /// Something else, or something the map has and we do not know yet.
+    Other,
+}
+
 /// A place with a name, and where to stand to have it in front.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Place {
     /// Its name.
     pub name: String,
+    /// What it is.
+    pub kind: PlaceKind,
     /// Its middle, on the plan.
     pub at: Vec2,
     /// Where to appear to see it.

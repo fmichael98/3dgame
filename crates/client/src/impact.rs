@@ -16,6 +16,7 @@ use game_app::domain::rng::DetRng;
 use game_app::domain::solid::Hit;
 use game_app::session::{Event, Struck};
 
+use crate::config::Hour;
 use crate::flow::{Happened, Screen, Step};
 use crate::gun::{Muzzle, SMALL};
 
@@ -306,7 +307,7 @@ fn stock_up(
 /// Every shot of the last steps leaves what it leaves.
 fn struck(
     mut commands: Commands,
-    stock: Res<Stock>,
+    (stock, hour): (Res<Stock>, Res<Hour>),
     muzzle: Res<Muzzle>,
     mut chance: ResMut<Chance>,
     mut marks: ResMut<Marks>,
@@ -324,7 +325,7 @@ fn struck(
             Some(Struck::Target(at)) => *at,
             None => ray.at(300.0),
         };
-        flash_up(&mut commands, &stock, muzzle.0, &camera, rng);
+        flash_up(&mut commands, &stock, muzzle.0, &camera, *hour, rng);
         let way = reached - muzzle.0;
         if way.length() > TRAIL_LENGTH {
             commands.spawn((
@@ -364,17 +365,23 @@ fn flash_up(
     stock: &Stock,
     muzzle: Vec3,
     camera: &Transform,
+    hour: Hour,
     rng: &mut DetRng,
 ) {
     let turn = Quat::from_rotation_z(rng.unit() * TAU);
+    // As the eyes see it: used to the dark, or to the sun.
+    let intensity = match hour {
+        Hour::Night => 14_000.0,
+        Hour::Day => 160_000.0,
+    };
     // The light is ahead of the gun, which is drawn small and close: at the
     // muzzle it would burn the sight.
     commands.spawn((
         Flash(FLASH),
         PointLight {
             color: Color::srgb(1.0, 0.72, 0.4),
-            intensity: 160_000.0,
-            range: 14.0,
+            intensity,
+            range: 16.0,
             shadow_maps_enabled: false,
             ..default()
         },

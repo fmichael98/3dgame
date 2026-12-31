@@ -17,6 +17,16 @@ pub enum Quality {
     High,
 }
 
+/// The hour the game is played at.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Hour {
+    /// Moon, lamps, lit windows.
+    #[default]
+    Night,
+    /// A summer morning.
+    Day,
+}
+
 /// Where the game is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowChoice {
@@ -90,6 +100,8 @@ pub struct ClientConfig {
     pub vsync: bool,
     /// Rendering quality.
     pub quality: Quality,
+    /// The hour of the day.
+    pub hour: Hour,
     /// Let the card skip what is behind a house.
     pub skip_hidden: bool,
     /// The named place where the range is laid.

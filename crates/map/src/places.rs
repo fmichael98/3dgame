@@ -2,7 +2,7 @@
 
 use game_domain::grid::Area;
 use game_domain::math::yaw_of_bearing;
-use game_domain::world::Place;
+use game_domain::world::{Place, PlaceKind};
 use glam::{Vec2, Vec3};
 use serde::Deserialize;
 
@@ -36,6 +36,8 @@ struct Sun {
 #[derive(Debug, Deserialize)]
 struct Named {
     nome: String,
+    #[serde(default)]
+    tipo: String,
     x: f32,
     y: f32,
     guarda_da: View,
@@ -75,6 +77,12 @@ pub fn read(text: &[u8]) -> Result<Places, serde_json::Error> {
             .luoghi
             .into_iter()
             .map(|one| Place {
+                kind: match one.tipo.as_str() {
+                    "piazza" => PlaceKind::Square,
+                    "monumento" => PlaceKind::Monument,
+                    "chiesa" => PlaceKind::Church,
+                    _ => PlaceKind::Other,
+                },
                 name: one.nome,
                 at: Vec2::new(one.x, one.y),
                 seen_from: Vec2::new(one.guarda_da.x, one.guarda_da.y),
