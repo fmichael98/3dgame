@@ -18,8 +18,8 @@ controlla a ogni CI con la tabella in `xtask/src/main.rs`.
 
 | Crate | Che cosa fa | Che cosa NON sa |
 |---|---|---|
-| `game-domain` | movimento, colpi, armi, bersagli, poligono, materie | file, motore, rete, orologio |
-| `game-app` | `Session` (la partita), `ports::CitySource` (da dove viene la città), `scenery` (ciò che si disegna, in numeri) | glTF, Bevy |
+| `game-domain` | movimento, colpi, armi, poligono, scontro, avversari, materie | file, motore, rete, orologio |
+| `game-app` | `Session` (la partita), `settings` (le scelte di chi gioca), le porte `CitySource` (da dove viene la città) e `Drawer` (dove restano le scelte), `scenery` (ciò che si disegna, in numeri) | glTF, Bevy |
 | `game-map` | legge il pacchetto della mappa e dà `World` + `Scenery` | Bevy |
 | `game-client` | finestra, luce, arma in mano, effetti, suoni, scritte | il formato della mappa |
 | `game` (radice) | riga di comando, mette insieme `game-map` e `game-client` | tutto il resto |
@@ -64,9 +64,31 @@ ciò che servirà al server. C'è un test che lo controlla.
 | `range::Phase` | un punteggio senza una prova, un conto alla rovescia dopo la fine |
 | `target::Pose` | colpire un bersaglio a terra |
 | `body::Gait` | correre abbassati |
+| `fighter::Vitals` | essere a terra con della vita, o in piedi senza |
+| `settings::Dial` | un'impostazione fuori scala |
+
+## Chi gioca e chi no
+
+Un `Fighter` è un corpo, le sue armi e la sua vita. Chi gioca e gli avversari
+sono la **stessa cosa**: un avversario (`mind::Mind`) non sposta il corpo e non
+decide se colpisce, **preme i tasti** (`Moves`, `Hands`) dello stesso corpo.
+Sbaglia perché la mano gli trema, si stanca di stare fermo, sente gli spari.
+I percorsi (`nav::Footpaths`) si camminano una volta per arena, con le stesse
+regole di un corpo.
+
+Ordine di un passo di `Skirmish`: le menti decidono, tutti si muovono, poi i
+colpi, tutti insieme; poi chi torna, poi l'orologio.
+
+## Le schermate del client
+
+`Screen`: `Loading` → `Menu` ⇄ `Playing`. Ciò che è di una partita ha
+`DespawnOnExit(Screen::Playing)`; ciò che è della città (mesh, lampioni, suoni)
+si prepara una volta, a `OnExit(Screen::Loading)`. Le scelte stanno in
+`Choices`: chi ne dipende (ora, grafica, volume) se ne accorge da solo, anche a
+partita in corso.
 
 ## Aggiungere una modalità
 
-Una modalità è un modulo del dominio come `range`: ha il suo stato, un
-`step`, i suoi eventi. `Session` la fa avanzare e le passa i colpi. Quando ce
-ne saranno due, `Session` avrà un `enum Mode` con i dati di ognuna (ROADMAP).
+Una modalità è un modulo del dominio come `range` o `skirmish`: ha il suo
+stato, un `step`, i suoi eventi in `event::Event`. Si aggiunge a
+`session::Mode` e a `settings::Play`, e il menu la mostra.

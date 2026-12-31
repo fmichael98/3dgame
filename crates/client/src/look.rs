@@ -20,6 +20,10 @@ pub mod palette {
     pub const AMBER: Color = Color::srgb(1.0, 0.72, 0.25);
     /// A target down, few rounds left.
     pub const RED: Color = Color::srgb(1.0, 0.27, 0.2);
+    /// Who shoots at the player.
+    pub const FOE: Color = Color::srgb(1.0, 0.36, 0.1);
+    /// Who does not.
+    pub const MATE: Color = Color::srgb(0.18, 0.86, 0.9);
     /// The sky when there is no atmosphere to draw it.
     pub const SKY: Color = Color::srgb(0.47, 0.66, 0.9);
 }

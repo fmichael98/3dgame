@@ -1,8 +1,12 @@
 //! Every word the player reads.
 
+use game_app::domain::event::{PLAYER, Who};
+use game_app::domain::mind::Level;
 use game_app::domain::range::{Phase, Score};
+use game_app::domain::skirmish::{Format, Rules};
 use game_app::domain::weapon::Gun;
 use game_app::ports::Stage;
+use game_app::settings::{Hour, Play, Quality};
 
 /// The name of the game, for now.
 pub const TITLE: &str = "3DGAME";
@@ -10,8 +14,8 @@ pub const TITLE: &str = "3DGAME";
 pub const SUBTITLE: &str = "Rimini, centro storico";
 /// The first thing said while waiting.
 pub const STARTING: &str = "Un momento…";
-/// While targets are placed.
-pub const LAYING: &str = "Preparo il poligono…";
+/// While arenas are looked for.
+pub const LAYING: &str = "Cerco dove si può giocare…";
 /// While meshes and pictures are handed to the renderer.
 pub const DRESSING: &str = "Vesto la città…";
 /// The licence of the map asks for this line.
@@ -22,12 +26,185 @@ pub const FAILED: &str = "Il gioco non può partire";
 pub const FAILED_HINT: &str = "La cartella «rimini-mappa» va messa accanto al programma, oppure: --map CARTELLA.   Esc per uscire.";
 /// While the game waits.
 pub const PAUSED: &str = "PAUSA";
-/// What one can do then.
-pub const PAUSED_HINT: &str = "Clic o Esc: riprendi     I: crediti     Q: esci";
 /// Title of the page with the sources.
 pub const CREDITS: &str = "CREDITI";
+/// What is not of the map and not ours.
+pub const OUR_CREDITS: &str = "Figure e animazioni: Quaternius, Universal Animation Library (CC0)\nPassi e colpi: Kenney, Impact Sounds (CC0)\nCarattere: Lato, di Łukasz Dziedzic (SIL Open Font License)\nMotore: Bevy (MIT / Apache 2.0)\nArmi, spari, luci e regole sono fatti per questo gioco. Fatti e persone sono inventati.";
 /// The keys, shown at the start.
-pub const KEYS: &str = "WASD muovi · Maiusc corri · Spazio salta · Ctrl abbassati (in corsa: scivola) · mouse spara e mira · R ricarica · 1 2 cambia arma · E inizia la prova · T torna al poligono · F3 numeri";
+pub const KEYS: &str = "WASD muovi · Maiusc corri · Spazio salta · Ctrl abbassati (in corsa: scivola) · mouse spara e mira · R ricarica · 1 2 cambia arma · F torcia · Tab classifica · Esc pausa";
+/// The same at the range.
+pub const RANGE_KEYS: &str = "WASD muovi · Maiusc corri · Spazio salta · Ctrl abbassati (in corsa: scivola) · mouse spara e mira · R ricarica · 1 2 cambia arma · F torcia · E inizia la prova · T torna al poligono · Esc pausa";
+/// Going down.
+pub const DOWN: &str = "A TERRA";
+/// Out of the arena.
+pub const COME_BACK: &str = "Torna nella zona dello scontro";
+/// After a match.
+pub const AGAIN: &str = "E: rivincita     Esc: menu";
+/// The names of the two sides; the first is the player's.
+pub const SIDES: [&str; 2] = ["BORGO", "MARINA"];
+
+/// The words of the pages one chooses from.
+pub mod menu {
+    /// Starts a game.
+    pub const GO: &str = "GIOCA";
+    /// What is played.
+    pub const PLAY: &str = "Modalità";
+    /// Where.
+    pub const PLACE: &str = "Luogo";
+    /// Against whom.
+    pub const LEVEL: &str = "Avversari";
+    /// When.
+    pub const HOUR: &str = "Ora";
+    /// How it feels.
+    pub const SETTINGS: &str = "Impostazioni";
+    /// Sources.
+    pub const CREDITS: &str = "Crediti";
+    /// Closes the game.
+    pub const QUIT: &str = "Esci dal gioco";
+    /// Goes on.
+    pub const RESUME: &str = "Riprendi";
+    /// Leaves the match.
+    pub const LEAVE: &str = "Torna al menu";
+    /// Speed of the mouse.
+    pub const MOUSE: &str = "Velocità mouse";
+    /// Field of view.
+    pub const VIEW: &str = "Campo visivo";
+    /// Loudness.
+    pub const VOLUME: &str = "Volume";
+    /// Rendering quality.
+    pub const QUALITY: &str = "Grafica";
+    /// Full screen.
+    pub const FULLSCREEN: &str = "Schermo intero";
+    /// Waiting for the screen.
+    pub const VSYNC: &str = "V-Sync";
+    /// Goes back.
+    pub const BACK: &str = "Indietro";
+}
+
+/// How the fighters are called; the first is the player. Names of ours, from
+/// the kitchen, the sea and the wind.
+const FIGHTERS: [&str; 12] = [
+    "TU",
+    "Garbino",
+    "Sardoncino",
+    "Cocalo",
+    "Piadina",
+    "Mora",
+    "Saraghina",
+    "Bragozzo",
+    "Canocchia",
+    "Squacquerone",
+    "Zanzara",
+    "Burdel",
+];
+
+/// The name of a fighter.
+pub fn fighter(who: Who) -> &'static str {
+    FIGHTERS.get(who).copied().unwrap_or("Qualcuno")
+}
+
+/// The name of what is played.
+pub fn play(play: Play) -> &'static str {
+    match play {
+        Play::Everyone => "Tutti contro tutti",
+        Play::Sides => "A squadre",
+        Play::Range => "Poligono",
+    }
+}
+
+/// How good the opponents are.
+pub fn level(level: Level) -> &'static str {
+    match level {
+        Level::Easy => "Facili",
+        Level::Normal => "Normali",
+        Level::Hard => "Difficili",
+    }
+}
+
+/// The hour.
+pub fn hour(hour: Hour) -> &'static str {
+    match hour {
+        Hour::Night => "Notte",
+        Hour::Day => "Giorno",
+    }
+}
+
+/// The quality of the picture.
+pub fn quality(quality: Quality) -> &'static str {
+    match quality {
+        Quality::Low => "Bassa",
+        Quality::Medium => "Media",
+        Quality::High => "Alta",
+    }
+}
+
+/// Yes or no.
+pub fn yes(yes: bool) -> &'static str {
+    if yes { "Sì" } else { "No" }
+}
+
+/// A line of the chronicle: who brought down whom, and how.
+pub fn told(who: Who, by: Who, name: Gun, head: bool) -> String {
+    if who == by {
+        return format!("{} fuori dalla zona", fighter(who));
+    }
+    let how = if head { " alla testa" } else { "" };
+    format!(
+        "{}  ›  {}   ({}{how})",
+        fighter(by),
+        fighter(who),
+        gun(name)
+    )
+}
+
+/// The word under the cross when the player brings somebody down.
+pub fn brought_down(who: Who, head: bool, streak: u32) -> String {
+    let how = if head { " · alla testa" } else { "" };
+    let more = match streak {
+        0..=2 => String::new(),
+        many => format!(" · {many} di fila"),
+    };
+    format!("{} a terra{how}{more}", fighter(who))
+}
+
+/// Under the largest words when the player is down.
+pub fn down_by(by: Who, seconds: f32) -> String {
+    let who = if by == PLAYER {
+        "Eri fuori dalla zona".to_owned()
+    } else {
+        format!("Ti ha colpito {}", fighter(by))
+    };
+    format!("{who} · torni fra {}", seconds.ceil())
+}
+
+/// Before the match: what is to be done.
+pub fn goal(rules: &Rules) -> String {
+    let who = match rules.format {
+        Format::Everyone => "Tutti contro tutti",
+        Format::Sides => "Borgo contro Marina",
+    };
+    format!("{who} · vince chi arriva a {}", rules.goal)
+}
+
+/// Over the table.
+pub fn table_title(rules: &Rules) -> String {
+    goal(rules).to_uppercase()
+}
+
+/// How the match went for the player.
+pub fn outcome(won: Option<bool>) -> &'static str {
+    match won {
+        Some(true) => "VITTORIA",
+        Some(false) => "SCONFITTA",
+        None => "PARI",
+    }
+}
+
+/// Minutes and seconds.
+pub fn clock(seconds: f32) -> String {
+    let seconds = seconds.max(0.0).ceil() as u32;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
 
 /// What is being done while waiting.
 pub fn stage(stage: Stage) -> &'static str {
@@ -51,10 +228,7 @@ pub fn headline(phase: Phase) -> String {
     match phase {
         Phase::Practice => "TIRO LIBERO".to_owned(),
         Phase::Countdown(left) => format!("{}", left.seconds().ceil()),
-        Phase::Running(left, _) => {
-            let seconds = left.seconds().ceil() as u32;
-            format!("{}:{:02}", seconds / 60, seconds % 60)
-        }
+        Phase::Running(left, _) => clock(left.seconds()),
         Phase::Over(score) => format!("{} PUNTI", score.points),
     }
 }
@@ -80,9 +254,21 @@ pub fn subline(phase: Phase) -> String {
 
 #[cfg(test)]
 mod tests {
+    use game_app::domain::skirmish::MOST;
     use game_app::domain::units::Ticks;
 
     use super::*;
+
+    #[test]
+    fn everybody_has_a_name_of_their_own() {
+        let names: std::collections::HashSet<_> = (0..MOST).map(fighter).collect();
+        assert_eq!(names.len(), MOST);
+        assert_eq!(
+            told(1, 0, Gun::Corso, true),
+            "TU  ›  Garbino   (CORSO alla testa)"
+        );
+        assert_eq!(brought_down(2, false, 3), "Sardoncino a terra · 3 di fila");
+    }
 
     #[test]
     fn the_clock_and_the_result_are_written() {

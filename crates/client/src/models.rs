@@ -103,7 +103,7 @@ impl Shape {
 
     /// A convex outline in (z, y), given clockwise seen from the right, made
     /// thick along X around `x`, its edges cut by `bevel`.
-    fn plate(&mut self, outline: &[(f32, f32)], x: f32, half: f32, bevel: f32) {
+    pub fn plate(&mut self, outline: &[(f32, f32)], x: f32, half: f32, bevel: f32) {
         let count = outline.len();
         let middle = outline
             .iter()
@@ -138,7 +138,7 @@ impl Shape {
     }
 
     /// A box with its edges cut.
-    fn block(&mut self, centre: Vec3, size: Vec3, bevel: f32) {
+    pub fn block(&mut self, centre: Vec3, size: Vec3, bevel: f32) {
         let (z, y) = (size.z / 2.0, size.y / 2.0);
         // The corners cut in two, so that every edge has its bevel.
         let cut = bevel.min(z).min(y);
@@ -157,7 +157,7 @@ impl Shape {
     }
 
     /// A tube between two points, with its ends closed; round to the eye.
-    fn tube(&mut self, from: Vec3, to: Vec3, (first, last): (f32, f32), sides: u32) {
+    pub fn tube(&mut self, from: Vec3, to: Vec3, (first, last): (f32, f32), sides: u32) {
         let along = (to - from).normalize_or(Vec3::Z);
         let (across, up) = along.any_orthonormal_pair();
         let around = |centre: Vec3, radius: f32| -> Vec<Vec3> {
@@ -259,6 +259,14 @@ pub fn model(gun: Gun) -> Model {
     match gun {
         Gun::Corso => corso(),
         Gun::Pigna => pigna(),
+    }
+}
+
+/// Where the shots of a gun come out, in its measures.
+pub fn muzzle(gun: Gun) -> Vec3 {
+    match gun {
+        Gun::Corso => v(0.0, 0.03, -0.65),
+        Gun::Pigna => v(0.0, 0.021, -0.18),
     }
 }
 
@@ -530,7 +538,7 @@ fn corso() -> Model {
         ],
         magazine: vec![(Finish::Polymer, inside)],
         sight,
-        muzzle: v(0.0, 0.03, -0.65),
+        muzzle: muzzle(Gun::Corso),
         hip: v(0.115, -0.135, -0.3),
         aimed: -0.125,
     }
@@ -664,7 +672,7 @@ fn pigna() -> Model {
         ],
         magazine: vec![(Finish::Steel, inside)],
         sight,
-        muzzle: v(0.0, 0.021, -0.18),
+        muzzle: muzzle(Gun::Pigna),
         hip: v(0.1, -0.115, -0.33),
         aimed: -0.36,
     }

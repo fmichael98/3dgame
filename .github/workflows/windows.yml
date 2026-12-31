@@ -1,8 +1,9 @@
 name: Windows
 
-# Il gioco per Windows, da provare: programma e caratteri in uno zip. La
-# mappa non c'è: va messa accanto (docs/PROVARE.md). Parte a mano, o quando
-# si mette un'etichetta v*.
+# Il gioco per Windows, pronto da provare: programma, caratteri, suoni,
+# figure e mappa in uno zip. La mappa sta in una release di questa repo
+# (docs/MAPPA.md), fuori da git. Parte a mano, o quando si mette un'etichetta
+# v*: allora lo zip diventa una release.
 on:
   workflow_dispatch:
   push:
@@ -32,6 +33,16 @@ jobs:
           cp target/dist/game.exe dist/3dgame/3dgame.exe
           cp -r assets dist/3dgame/assets
           cp docs/PROVARE.md dist/3dgame/LEGGIMI.txt
+      - name: Mette la mappa accanto
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          commit="$(tr -d '[:space:]' < mappa-commit.txt)"
+          gh release download "mappa-$commit" --pattern 'rimini-mappa.zip*' --dir mappa-zip
+          (cd mappa-zip && sha256sum --check rimini-mappa.zip.sha256)
+          7z x mappa-zip/rimini-mappa.zip -odist/3dgame > /dev/null
+          test -f dist/3dgame/rimini-mappa/citta.glb
       - uses: actions/upload-artifact@v4
         with:
           name: 3dgame-windows

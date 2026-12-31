@@ -1,16 +1,20 @@
 # Provare il gioco
 
-Serve un PC con una scheda video che regga Vulkan o DirectX 12 (provata: ancora nessuna; il gioco è pensato per una RTX 3070 Ti) e circa 4 GB di memoria libera.
+Serve un PC con Windows, una scheda video che regga Vulkan o DirectX 12 (il gioco è pensato per una RTX 3070 Ti) e circa 4 GB di memoria libera.
 
-1. Metti la cartella `rimini-mappa` (il pacchetto della mappa) accanto a `3dgame.exe`:
+1. Scompatta tutto lo zip in una cartella: `3dgame.exe`, `assets` e `rimini-mappa` devono restare vicini.
+2. Avvia `3dgame.exe`. Windows può dire che non conosce il programma: «Ulteriori informazioni», poi «Esegui comunque».
+3. La città si prepara in qualche secondo; poi c'è il menu.
 
-       3dgame/
-         3dgame.exe
-         assets/
-         rimini-mappa/
-           citta.glb, camminabile.json, luoghi.json…
+Se si chiude senza dire niente, aprilo da un terminale con `3dgame.exe --windowed --quality medium`.
 
-2. Avvia `3dgame.exe`. Se si chiude senza dire niente, aprilo da un terminale con `3dgame.exe --windowed --quality medium`.
+## Che cosa si gioca
+
+- **Tutti contro tutti**: tu e sette avversari guidati dal computer; vince chi arriva a 25.
+- **A squadre**: Borgo contro Marina, cinque contro cinque; vince chi arriva a 50.
+- **Poligono**: bersagli, e una prova a tempo di un minuto.
+
+Ogni partita dura al massimo cinque minuti. Il luogo si sceglie dal menu: piazza Cavour, piazza Tre Martiri e gli altri posti con abbastanza spazio. Di notte, o di giorno.
 
 ## Comandi
 
@@ -23,17 +27,22 @@ Serve un PC con una scheda video che regga Vulkan o DirectX 12 (provata: ancora 
 | Mouse sinistro / destro | sparare / mirare |
 | R | ricaricare |
 | 1, 2, Q | cambiare arma |
-| E | iniziare la prova a tempo, o lasciarla |
-| T | tornare al poligono |
+| F | torcia |
+| Tab | classifica |
+| E | dopo una partita: rivincita; al poligono: prova a tempo |
+| T | al poligono: tornare al posto di tiro |
 | F3 | fotogrammi al secondo e posizione in pianta |
-| Esc | pausa; da lì I crediti, Q esce |
+| Esc | pausa, impostazioni, crediti |
 
-## Opzioni
+Le impostazioni (mouse, campo visivo, volume, grafica) restano salvate in `%APPDATA%\3dgame\impostazioni.txt`.
 
-`--quality low|medium|high`, `--windowed`, `--size 1920x1080`, `--vsync`, `--map CARTELLA`, `--place "Piazza Tre Martiri"` (un altro luogo della mappa), `--seed N` (altri bersagli), `--skip-hidden`.
+## Opzioni da riga di comando
+
+`--quality low|medium|high`, `--windowed`, `--size 1920x1080`, `--vsync`, `--map CARTELLA`, `--now` (salta il menu), `--mode tutti|squadre|poligono`, `--place "Piazza Tre Martiri"`, `--level facili|normali|difficili`, `--hour notte|giorno`, `--seed N`.
 
 ## Che cosa ci serve sapere
 
-- I numeri di **F3** in piazza Cavour e lungo il Corso, con `high` e con `medium`.
-- Gli stessi numeri con `--skip-hidden` (la scheda salta ciò che sta dietro le case: i bersagli che si muovono spariscono a tratti, è un difetto noto; ci interessa solo quanto si guadagna).
-- Dove ci si incastra o si passa attraverso qualcosa: F3 dà est e nord, bastano quelli.
+- I numeri di **F3** in piazza Cavour e in piazza Tre Martiri, con la grafica alta e con la media.
+- Se gli avversari sono troppo bravi o troppo scarsi.
+- Se gli spari e i passi suonano bene: qui nessuno li ha ancora ascoltati.
+- Dove ci si incastra, o dove si incastra un avversario: F3 dà est e nord, bastano quelli.

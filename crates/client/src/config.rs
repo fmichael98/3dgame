@@ -3,29 +3,7 @@
 use std::path::PathBuf;
 
 use bevy::prelude::Resource;
-
-/// Rendering quality: a few presets instead of a dozen switches.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Quality {
-    /// For weak or software GPUs: a plain sky, no shadows.
-    Low,
-    /// A real sky, shadows.
-    Medium,
-    /// Everything: longer and sharper shadows, ambient occlusion, contact
-    /// shadows, temporal anti-aliasing.
-    #[default]
-    High,
-}
-
-/// The hour the game is played at.
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Hour {
-    /// Moon, lamps, lit windows.
-    #[default]
-    Night,
-    /// A summer morning.
-    Day,
-}
+pub use game_app::settings::{Hour, Play, Quality, Settings};
 
 /// Where the game is shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,7 +65,16 @@ pub enum Script {
     Reload,
     /// Starts a run at the range and looks at it.
     Run,
+    /// Walks around, looks for somebody and shoots: a match with nobody at
+    /// the keys.
+    Bot,
+    /// Looks at the first opponent from near by, all the time.
+    Watch,
 }
+
+/// What the player chose, while the game runs.
+#[derive(Debug, Clone, PartialEq, Resource)]
+pub struct Choices(pub Settings);
 
 /// Everything the composition root decides for the client.
 #[derive(Debug, Clone, PartialEq, Resource)]
@@ -96,16 +83,12 @@ pub struct ClientConfig {
     pub assets_dir: PathBuf,
     /// Window or full screen.
     pub window: WindowChoice,
-    /// Wait for the screen before showing a frame.
-    pub vsync: bool,
-    /// Rendering quality.
-    pub quality: Quality,
-    /// The hour of the day.
-    pub hour: Hour,
+    /// What the player chose the last time, or on the command line.
+    pub settings: Settings,
+    /// Start playing at once, without the menu.
+    pub straight_in: bool,
     /// Let the card skip what is behind a house.
     pub skip_hidden: bool,
-    /// The named place where the range is laid.
-    pub place: String,
     /// The seed of the game.
     pub seed: u64,
     /// Where to stand at the start; default: where the range is shot from.

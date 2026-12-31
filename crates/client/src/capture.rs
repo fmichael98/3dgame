@@ -6,11 +6,13 @@ use std::time::Duration;
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Capturing, Screenshot, save_to_disk};
 use bevy::time::TimeUpdateStrategy;
-use game_app::domain::range::Phase;
+use game_app::domain::math::{atan2, to_plan, wrap_angle, yaw_towards};
+use game_app::domain::range::{Phase, Range};
+use game_app::domain::units::Axis;
 use game_app::domain::weapon::Gun;
 
-use crate::config::{ClientConfig, Script};
-use crate::flow::{Asked, Screen, Session, Step};
+use crate::config::{Capture, ClientConfig, Script};
+use crate::flow::{Asked, Screen, Seen, Session, Step};
 
 /// Frames to wait after the last picture so that it is written.
 const FRAMES_AFTER_LAST: u32 = 30;
@@ -42,7 +44,17 @@ impl Plugin for CapturePlugin {
                     Update,
                     act.in_set(Step::Input).run_if(in_state(Screen::Playing)),
                 )
-                .add_systems(Last, capture.run_if(in_state(Screen::Playing)));
+                .add_systems(
+                    Update,
+                    watch
+                        .in_set(Step::View)
+                        .after(crate::scene::look)
+                        .run_if(in_state(Screen::Playing)),
+                )
+                .add_systems(
+                    Last,
+                    capture.run_if(in_state(Screen::Playing).or_else(in_state(Screen::Menu))),
+                );
         }
     }
 }
@@ -52,7 +64,7 @@ fn act(config: Res<ClientConfig>, session: Res<Session>, mut asked: ResMut<Asked
     let Some(plan) = &config.capture else { return };
     let held = &mut asked.held.hands;
     match plan.script {
-        Script::Look => {}
+        Script::Look | Script::Watch => {}
         Script::Fire => held.trigger = true,
         Script::Aim => {
             held.aim = true;
@@ -69,9 +81,66 @@ fn act(config: Res<ClientConfig>, session: Res<Session>, mut asked: ResMut<Asked
             asked.pressed.hands.reload = !full;
         }
         Script::Run => {
-            asked.pressed.start = session.0.range().phase() == Phase::Practice;
+            let phase = session.0.range().map(Range::phase);
+            asked.pressed.start = phase == Some(Phase::Practice);
         }
+        Script::Bot => play_alone(&session, &mut asked),
     }
+}
+
+/// The camera in front of the first opponent, going slowly around.
+fn watch(
+    config: Res<ClientConfig>,
+    seen: Res<Seen>,
+    time: Res<Time<Fixed>>,
+    camera: Single<&mut Transform, With<crate::scene::Camera>>,
+) {
+    let watching = |plan: &Capture| plan.script == Script::Watch;
+    if !config.capture.as_ref().is_some_and(watching) {
+        return;
+    }
+    let stand = seen.stand(1, time.overstep_fraction());
+    let turn = Quat::from_rotation_y(stand.yaw + 0.7 + time.elapsed_secs() * 0.35);
+    let from = stand.feet + turn * Vec3::new(0.0, 1.55, -2.7);
+    let mut camera = camera.into_inner();
+    *camera = Transform::from_translation(from).looking_at(stand.feet + Vec3::Y * 1.05, Vec3::Y);
+}
+
+/// Turns to the nearest one in sight, and shoots; goes ahead otherwise.
+fn play_alone(session: &Session, asked: &mut Asked) {
+    let game = &session.0;
+    let eye = game.body().eye();
+    let clear = |at: Vec3| game.world().solid().is_clear(eye, at);
+    let near = game
+        .fighters()
+        .iter()
+        .enumerate()
+        .skip(1)
+        .filter(|(who, one)| {
+            let mates = game.skirmish().is_some_and(|game| game.are_mates(0, *who));
+            one.is_up() && !mates && clear(one.chest())
+        })
+        .map(|(_, one)| one.chest())
+        .min_by(|one, other| one.distance(eye).total_cmp(&other.distance(eye)));
+    let (hands, moves) = (&mut asked.held.hands, &mut asked.held.moves);
+    let Some(there) = near else {
+        (hands.trigger, hands.aim) = (false, false);
+        moves.forward = Axis::clamped(0.6);
+        // Along the walls, a little at a time.
+        let ahead = game_app::domain::math::facing(game.body().yaw());
+        let wall = eye + Vec3::new(ahead.x, 0.0, -ahead.y) * 2.5;
+        asked.pressed.moves.turn = if clear(wall) { 0.0 } else { 0.08 };
+        return;
+    };
+    let gap = there - eye;
+    let flat = to_plan(gap);
+    let turn = wrap_angle(yaw_towards(flat) - game.body().yaw());
+    let tilt = atan2(gap.y, flat.length()) - game.body().pitch();
+    asked.pressed.moves.turn = turn.clamp(-0.12, 0.12);
+    asked.pressed.moves.tilt = tilt.clamp(-0.08, 0.08);
+    moves.forward = Axis::default();
+    hands.aim = true;
+    hands.trigger = turn.abs() < 0.02;
 }
 
 fn capture(

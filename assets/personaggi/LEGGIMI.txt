@@ -1,0 +1,3 @@
+combattente.glb: manichino e animazioni dalla "Universal Animation Library" di
+Quaternius (quaternius.com), Creative Commons Zero (CC0); le pose con il fucile
+le calcola scripts/personaggio.py, che fa questo file.

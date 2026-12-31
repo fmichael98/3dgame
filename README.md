@@ -1,8 +1,9 @@
 # 3dgame
 
 Un gioco per PC, mouse e tastiera, dentro la mappa 3D del centro storico di
-Rimini. La prima modalità è un **poligono di tiro** in piazza Cavour; poi
-FPS con più giocatori, zombie, gare d'auto.
+Rimini, di notte. Si gioca contro avversari guidati dal computer, **tutti
+contro tutti** o **a squadre**, o da soli al **poligono**; poi verranno la
+rete, gli zombie, le gare d'auto.
 
 La mappa la costruisce un'altra repo (`fmichael98/rimini`); qui si usa il suo
 **pacchetto** e non si modifica mai.

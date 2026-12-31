@@ -7,12 +7,13 @@
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use game_app::domain::body::Gait;
+use game_app::domain::event::PLAYER;
 use game_app::domain::solid::Ray;
-use game_app::domain::weapon::{Doing, Gun, Report};
+use game_app::domain::weapon::{Doing, Gun};
 use game_app::session::Event;
 
 use crate::city::TowardsSun;
-use crate::config::Hour;
+use crate::config::{Choices, Hour};
 use crate::flow::{Asked, Happened, Screen, Seen, Session, Step};
 use crate::models::{self, Finish};
 use crate::scene;
@@ -139,6 +140,7 @@ fn hang(
             camera
                 .spawn((
                     Held(gun),
+                    DespawnOnExit(Screen::Playing),
                     Transform::from_scale(Vec3::splat(SMALL)),
                     Visibility::Hidden,
                 ))
@@ -171,7 +173,7 @@ fn hang(
 /// In the shade the gun is dark; the red dot is seen only behind the sight.
 fn light_up(
     session: Res<Session>,
-    hour: Res<Hour>,
+    choices: Res<Choices>,
     sun: Res<TowardsSun>,
     time: Res<Time>,
     mut looks: ResMut<Looks>,
@@ -181,7 +183,7 @@ fn light_up(
     let eye = session.0.body().eye();
     let reached = Ray::new(eye, sun.0)
         .is_none_or(|ray| session.0.world().solid().first_hit(&ray, 250.0).is_none());
-    let wanted = match *hour {
+    let wanted = match choices.0.hour {
         Hour::Night => NIGHT,
         Hour::Day if reached => 1.0,
         Hour::Day => SHADE,
@@ -232,7 +234,7 @@ fn feel(
     alive.sway.x = towards(alive.sway.x, wanted.x, 9.0);
     alive.sway.y = towards(alive.sway.y, wanted.y, 9.0);
     for Happened(event) in happened.read() {
-        if matches!(event, Event::Shot { .. }) {
+        if matches!(event, Event::Shot { who: PLAYER, .. }) {
             alive.kick = (alive.kick + 0.6).min(1.0);
         }
     }
@@ -334,26 +336,16 @@ fn hold_the_gun(
     muzzle.0 = camera.transform_point(drawn);
 }
 
-/// Shows only the gun in the hands.
-fn change(
-    session: Res<Session>,
-    mut happened: MessageReader<Happened>,
-    mut held: Query<(&Held, &mut Visibility)>,
-    mut begun: Local<bool>,
-) {
-    let taken = happened
-        .read()
-        .any(|one| matches!(one.0, Event::Gun(Report::Taken(_))));
-    if taken || !*begun {
-        *begun = true;
-        for (Held(of), mut visibility) in &mut held {
-            let shown = *of == session.0.arms().held();
-            *visibility = if shown {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            };
-        }
+/// Shows only the gun in the hands, and none to who is down.
+fn change(session: Res<Session>, mut held: Query<(&Held, &mut Visibility)>) {
+    let me = session.0.player();
+    for (Held(of), mut visibility) in &mut held {
+        let shown = me.is_up() && *of == me.arms().held();
+        visibility.set_if_neq(if shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
     }
 }
 

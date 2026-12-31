@@ -35,7 +35,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
         ],
     ),
     ("game-client", &["game-domain", "game-app", "bevy"]),
-    ("game", &["game-map", "game-client", "clap"]),
+    ("game", &["game-app", "game-map", "game-client", "clap"]),
     ("xtask", &["serde_json"]),
 ];
 

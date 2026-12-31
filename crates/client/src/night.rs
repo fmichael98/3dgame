@@ -1,7 +1,7 @@
 //! The hour of the day: everything that is not the same by day and by night.
 //!
 //! The city is dressed once; changing the hour only turns things on and off
-//! ([`Hour`] is a resource: whoever changes it, the rest follows). By night
+//! (whoever changes [`Choices`], the rest follows). By night
 //! there is a painted sky with a moon, the lights the map knows of, lit
 //! windows, and pavings that shine as if it had just rained.
 
@@ -26,8 +26,8 @@ use game_app::domain::world::PlaceKind;
 use game_app::scenery::{Beam, Lamp};
 
 use crate::city::{CityPiece, TowardsSun};
-use crate::config::{ClientConfig, Hour, Quality};
-use crate::flow::{Screen, Session, Step};
+use crate::config::{Choices, Hour, Quality};
+use crate::flow::{Screen, Step, Town};
 use crate::scene::{self, Sun};
 
 /// The exposure of a street at night.
@@ -95,15 +95,10 @@ pub struct NightPlugin;
 
 impl Plugin for NightPlugin {
     fn build(&self, app: &mut App) {
-        let hour = app
-            .world()
-            .get_resource::<ClientConfig>()
-            .map_or(Hour::Night, |config| config.hour);
-        app.insert_resource(hour)
-            .init_resource::<Torch>()
+        app.init_resource::<Torch>()
             .add_systems(
-                OnEnter(Screen::Playing),
-                (hang_lamps, floodlights, hold_torch),
+                OnExit(Screen::Loading),
+                (hang_lamps, floodlights, hold_torch).run_if(resource_exists::<Town>),
             )
             .add_systems(
                 Update,
@@ -288,19 +283,27 @@ pub fn hang_sky(commands: &mut Commands, sky: PaintedSky, images: &mut Assets<Im
 // --- the hour ------------------------------------------------------------
 
 /// Whether everything is to be dressed: another hour, or a new city.
-fn the_hour_strikes(hour: Res<Hour>, sky: Option<Res<NightSky>>) -> bool {
-    sky.is_some_and(|sky| sky.is_added() || hour.is_changed())
+fn the_hour_strikes(
+    choices: Res<Choices>,
+    sky: Option<Res<NightSky>>,
+    mut last: Local<Option<(Hour, Quality)>>,
+) -> bool {
+    let wanted = Some((choices.0.hour, choices.0.quality));
+    let strikes = sky.is_some() && *last != wanted;
+    if strikes {
+        *last = wanted;
+    }
+    strikes
 }
 
 /// What the camera wears by day and by night.
 fn dress_the_eyes(
-    hour: Res<Hour>,
-    config: Res<ClientConfig>,
+    choices: Res<Choices>,
     sky: Res<NightSky>,
     camera: Single<Entity, With<scene::Camera>>,
     mut commands: Commands,
 ) {
-    let plain = config.quality == Quality::Low;
+    let plain = choices.0.quality == Quality::Low;
     let mut camera = commands.entity(*camera);
     camera.remove::<(
         AtmosphereSettings,
@@ -309,7 +312,7 @@ fn dress_the_eyes(
         Skybox,
         DistanceFog,
     )>();
-    match *hour {
+    match choices.0.hour {
         Hour::Night => {
             camera.insert((
                 Exposure {
@@ -364,8 +367,7 @@ fn dress_the_eyes(
 
 /// The sun or the moon, and the light that comes from everywhere.
 fn light_the_sky(
-    hour: Res<Hour>,
-    config: Res<ClientConfig>,
+    choices: Res<Choices>,
     towards_sun: Res<TowardsSun>,
     sun: Single<
         (
@@ -382,17 +384,17 @@ fn light_the_sky(
     mut commands: Commands,
 ) {
     let (sun, mut place, mut light, mut shadows) = sun.into_inner();
-    let plain = config.quality == Quality::Low;
-    let high = config.quality == Quality::High;
+    let plain = choices.0.quality == Quality::Low;
+    let high = choices.0.quality == Quality::High;
     for old in &atmosphere {
         commands.entity(old).despawn();
     }
-    if *hour == Hour::Night {
+    if choices.0.hour == Hour::Night {
         commands.entity(sun).remove::<SunDisk>();
     } else {
         commands.entity(sun).insert(SunDisk::EARTH);
     }
-    let (towards, colour, strength, farthest) = match *hour {
+    let (towards, colour, strength, farthest) = match choices.0.hour {
         Hour::Night => (
             towards_moon(),
             Color::srgb(0.66, 0.76, 1.0),
@@ -418,7 +420,7 @@ fn light_the_sky(
     .build();
     // The sky lights the shade by day; a little warm light stands for what
     // walls throw back, or shade would be blue.
-    (ambient.color, ambient.brightness) = match *hour {
+    (ambient.color, ambient.brightness) = match choices.0.hour {
         Hour::Night => (Color::srgb(0.86, 0.88, 1.0), if plain { 5.0 } else { 3.2 }),
         Hour::Day if plain => (Color::srgb(0.8, 0.88, 1.0), 1_600.0),
         Hour::Day => (Color::srgb(1.0, 0.93, 0.82), 1_700.0),
@@ -427,13 +429,13 @@ fn light_the_sky(
 
 /// Lit panes, wet pavings, and how far the city is drawn.
 fn dress_the_city(
-    hour: Res<Hour>,
+    choices: Res<Choices>,
     looks: Res<HourlyLooks>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut pieces: Query<(&CityPiece, &mut VisibilityRange)>,
     mut bulbs: Query<&mut Visibility, With<Bulb>>,
 ) {
-    let night = *hour == Hour::Night;
+    let night = choices.0.hour == Hour::Night;
     for (look, shine) in &looks.lit {
         if let Some(mut look) = materials.get_mut(look) {
             look.emissive = if night { *shine } else { LinearRgba::BLACK };
@@ -468,7 +470,7 @@ fn dress_the_city(
 fn hang_lamps(
     mut commands: Commands,
     lamps: Res<Lamps>,
-    hour: Res<Hour>,
+    choices: Res<Choices>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
@@ -484,7 +486,7 @@ fn hang_lamps(
         perceptual_roughness: 0.6,
         ..default()
     });
-    let shown = lit_if(*hour == Hour::Night);
+    let shown = lit_if(choices.0.hour == Hour::Night);
     let mut glows: Vec<([f32; 3], Handle<StandardMaterial>)> = Vec::new();
     for lamp in &lamps.0 {
         let [red, green, blue] = lamp.colour;
@@ -568,13 +570,8 @@ fn hang_lamps(
 }
 
 /// Monuments and churches without floodlights of their own get two.
-fn floodlights(
-    mut commands: Commands,
-    lamps: Res<Lamps>,
-    session: Res<Session>,
-    config: Res<ClientConfig>,
-) {
-    if config.quality == Quality::Low {
+fn floodlights(mut commands: Commands, lamps: Res<Lamps>, town: Res<Town>, choices: Res<Choices>) {
+    if choices.0.quality == Quality::Low {
         return;
     }
     let lit = |at: Vec3| {
@@ -582,7 +579,7 @@ fn floodlights(
             matches!(lamp.beam, Beam::Cone { .. }) && lamp.at.distance_squared(at) < 35.0 * 35.0
         })
     };
-    let world = session.0.world();
+    let world = &town.0;
     for place in world
         .places()
         .iter()
@@ -648,7 +645,7 @@ fn floodlight(
 fn hold_torch(
     mut commands: Commands,
     camera: Single<Entity, With<scene::Camera>>,
-    config: Res<ClientConfig>,
+    choices: Res<Choices>,
     torch: Res<Torch>,
 ) {
     commands.entity(*camera).with_child((
@@ -660,7 +657,7 @@ fn hold_torch(
             radius: 0.03,
             inner_angle: 0.10,
             outer_angle: 0.34,
-            shadow_maps_enabled: config.quality != Quality::Low,
+            shadow_maps_enabled: choices.0.quality != Quality::Low,
             ..default()
         },
         // Ahead of the gun, or it would shade half of the beam.
@@ -685,7 +682,7 @@ fn lit_if(on: bool) -> Visibility {
 
 /// Lights near by are on; they fade away with the distance, and by day.
 fn tend_lamps(
-    hour: Res<Hour>,
+    choices: Res<Choices>,
     camera: Single<&Transform, With<scene::Camera>>,
     mut lamps: Query<(
         &NightLight,
@@ -698,13 +695,17 @@ fn tend_lamps(
 ) {
     // A fifteenth of a second is soon enough for a lamp far away.
     *turn += 1;
-    if *turn % 4 != 1 && !hour.is_changed() {
+    if *turn % 4 != 1 && !choices.is_changed() {
         return;
     }
     for (NightLight(power), place, mut visibility, point, spot) in &mut lamps {
         let far = place.translation.distance(camera.translation);
         let part = ((LAMPS_WITHIN - far) / 30.0).clamp(0.0, 1.0);
-        let part = if *hour == Hour::Night { part } else { 0.0 };
+        let part = if choices.0.hour == Hour::Night {
+            part
+        } else {
+            0.0
+        };
         visibility.set_if_neq(if part > 0.0 {
             Visibility::Inherited
         } else {

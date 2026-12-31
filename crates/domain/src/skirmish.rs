@@ -32,6 +32,8 @@ pub const PATIENCE: Ticks = Ticks::from_centis(800);
 const HEARD_WITHIN: f32 = 60.0;
 /// Fewer places to walk to than this are not an arena.
 const FEWEST_SPOTS: usize = 400;
+/// With this many the match is a good one.
+const ROOMY: usize = 2_500;
 /// The most fighters in a match.
 pub const MOST: usize = 12;
 
@@ -107,6 +109,11 @@ pub enum Phase {
     Running(Ticks),
     /// It is over.
     Over,
+}
+
+/// Whether a place has room for a good match. Slow: the arena is walked.
+pub fn has_room(world: &World, place: &Place) -> bool {
+    Footpaths::around(world, place.at, ARENA).spots().len() >= ROOMY
 }
 
 /// See the [module docs](self).

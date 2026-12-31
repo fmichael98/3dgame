@@ -90,6 +90,7 @@ publish.workspace = true
 repository.workspace = true
 
 [dependencies]
+game-app.workspace = true
 game-map.workspace = true
 game-client.workspace = true
 clap.workspace = true

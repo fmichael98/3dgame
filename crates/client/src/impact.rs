@@ -11,14 +11,16 @@ use bevy::asset::RenderAssetUsages;
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use game_app::domain::event::PLAYER;
 use game_app::domain::matter::{Break, Matter};
 use game_app::domain::rng::DetRng;
 use game_app::domain::solid::Hit;
 use game_app::session::{Event, Struck};
 
-use crate::config::Hour;
-use crate::flow::{Happened, Screen, Step};
+use crate::config::{Choices, Hour};
+use crate::flow::{Happened, Screen, Session, Step};
 use crate::gun::{Muzzle, SMALL};
+use crate::people::Muzzles;
 
 /// Marks that stay on the city, at most.
 const MOST_MARKS: usize = 400;
@@ -94,7 +96,7 @@ impl Plugin for ImpactPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Marks>()
             .insert_resource(Chance(DetRng::new(0x1DEA)))
-            .add_systems(OnEnter(Screen::Playing), stock_up)
+            .add_systems(OnExit(Screen::Loading), stock_up)
             .add_systems(
                 Update,
                 (struck, fly, drift, run, fade)
@@ -307,8 +309,10 @@ fn stock_up(
 /// Every shot of the last steps leaves what it leaves.
 fn struck(
     mut commands: Commands,
-    (stock, hour): (Res<Stock>, Res<Hour>),
+    (stock, choices): (Res<Stock>, Res<Choices>),
     muzzle: Res<Muzzle>,
+    muzzles: Muzzles,
+    session: Res<Session>,
     mut chance: ResMut<Chance>,
     mut marks: ResMut<Marks>,
     mut happened: MessageReader<Happened>,
@@ -317,20 +321,36 @@ fn struck(
 ) {
     let rng = &mut chance.0;
     for Happened(event) in happened.read() {
-        let Event::Shot { ray, end } = event else {
+        let Event::Shot { who, ray, end } = event else {
             continue;
+        };
+        let gun = session.0.fighters().get(*who).map(|one| one.arms().held());
+        // From the gun as it is drawn, in one's hands or in the others'.
+        let muzzle = if *who == PLAYER {
+            muzzle.0
+        } else {
+            gun.and_then(|gun| muzzles.of(*who, gun))
+                .unwrap_or_else(|| ray.at(0.6))
         };
         let reached = match end {
             Some(Struck::City(hit)) => hit.point,
-            Some(Struck::Target(at)) => *at,
+            Some(Struck::Target(at) | Struck::Fighter { at, .. }) => *at,
             None => ray.at(300.0),
         };
-        flash_up(&mut commands, &stock, muzzle.0, &camera, *hour, rng);
-        let way = reached - muzzle.0;
+        let mine = *who == PLAYER;
+        flash_up(
+            &mut commands,
+            &stock,
+            (muzzle, ray.towards(), mine),
+            &camera,
+            choices.0.hour,
+            rng,
+        );
+        let way = reached - muzzle;
         if way.length() > TRAIL_LENGTH {
             commands.spawn((
                 Trail {
-                    from: muzzle.0,
+                    from: muzzle,
                     towards: way.normalize_or(Vec3::Z),
                     gone: 2.0,
                     length: way.length(),
@@ -355,6 +375,16 @@ fn struck(
                 };
                 burst(&mut commands, &stock, &mut materials, &steel, rng);
             }
+            Some(Struck::Fighter { at, .. }) => {
+                // Dust from the cloth, nothing else.
+                let cloth = Hit {
+                    distance: 0.0,
+                    point: *at,
+                    normal: -ray.towards(),
+                    matter: Matter::Earth,
+                };
+                burst(&mut commands, &stock, &mut materials, &cloth, rng);
+            }
             None => {}
         }
     }
@@ -363,7 +393,7 @@ fn struck(
 fn flash_up(
     commands: &mut Commands,
     stock: &Stock,
-    muzzle: Vec3,
+    (muzzle, towards, mine): (Vec3, Vec3, bool),
     camera: &Transform,
     hour: Hour,
     rng: &mut DetRng,
@@ -385,7 +415,7 @@ fn flash_up(
             shadow_maps_enabled: false,
             ..default()
         },
-        Transform::from_translation(muzzle + camera.forward() * 0.9),
+        Transform::from_translation(muzzle + towards * if mine { 0.9 } else { 0.3 }),
     ));
     commands.spawn((
         Flash(FLASH),
@@ -393,7 +423,9 @@ fn flash_up(
         MeshMaterial3d(stock.fire.clone()),
         Transform::from_translation(muzzle)
             .with_rotation(camera.rotation * turn)
-            .with_scale(Vec3::splat(rng.between(0.10, 0.16) * SMALL)),
+            .with_scale(Vec3::splat(
+                rng.between(0.10, 0.16) * if mine { SMALL } else { 1.7 },
+            )),
         NotShadowCaster,
     ));
 }

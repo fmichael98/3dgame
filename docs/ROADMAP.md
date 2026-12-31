@@ -15,26 +15,34 @@ request piccola. Finito, si spunta qui nella stessa pull request.
 - [x] La mappa in Bevy, un'arma in mano, bersagli, segni per materia, suoni, prova a tempo
 - [ ] **Misurare sul PC dell'autore** (F3, piazza e Corso, `medium` e `high`) e scrivere i numeri in `docs/PRESTAZIONI.md`
 - [ ] Aggrapparsi: superare muretti fino a 1,2 m tenendo premuto Spazio (`body`)
-- [ ] Impostazioni: sensibilità del mouse, campo visivo, volume, qualità; salvate in un file dell'utente (una porta in `game-app`)
+- [x] Menu e impostazioni: mouse, campo visivo, volume, grafica; salvate in un file dell'utente (`ports::Drawer`)
+- [x] La notte, con le luci della mappa; il giorno si sceglie dal menu
 - [ ] Modelli veri per armi e mani, al posto dei solidi di `models.rs` (decidere la fonte con l'autore: licenza CC0, o fatti apposta; Higgsfield rifiuta le immagini di armi)
-- [ ] Suoni veri: basta mettere `assets/suoni/<nome>.wav` (nomi in `sound.rs`), quelli che mancano restano calcolati
+- [x] Passi e colpi veri (Kenney, CC0)
+- [ ] Spari veri: basta mettere `assets/suoni/sparo_corso.wav` e gli altri nomi di `sound.rs`, quelli che mancano restano calcolati
+- [ ] Una mitraglietta e un fucile a pompa: `Gun::ALL`, `models.rs`, la posa in `scripts/personaggio.py`
 
 ## 3. Prestazioni e luce
 
 - [ ] Non disegnare ciò che sta dietro le case: riprovare `OcclusionCulling` a ogni versione di Bevy (oggi fa sparire ciò che si muove), o tenerlo per la sola città con due telecamere
 - [ ] «Cuocere» il pacchetto: immagini BC7 (un quarto della memoria), mesh con 2-3 livelli di dettaglio, un file nostro che si carica in un secondo
-- [ ] Dettagli piccoli (persiane, ringhiere, cornici) disegnati solo da vicino
+- [x] Dettagli piccoli (persiane, ringhiere) disegnati solo da vicino
+- [ ] Ombre dei lampioni più vicini (oggi la luce passa attraverso i muri)
 - [ ] Luce indiretta: sonde per zona, calcolate una volta
 - [ ] DLSS (funzione `dlss` di Bevy) sulle RTX; altrimenti TAA o FSR
 - [ ] Riflessi di vetri e acqua
 
 ## 4. Giocare contro qualcuno
 
-- [ ] `enum Mode` in `Session`: poligono e tutti contro tutti
-- [ ] Corpi colpibili di altri giocatori, vita, morte, rientro lontano dai nemici
-- [ ] Strada da percorrere per chi non è umano (griglia da `liberi` + pavimenti)
-- [ ] Nemici guidati dal computer: vedono, si riparano, sparano con un errore umano
-- [ ] Personaggio 3D animato
+- [x] `Mode` in `Session`: poligono e scontro (`skirmish`)
+- [x] Corpi colpibili, vita, rientro lontano dai nemici (`fighter`)
+- [x] Percorsi a piedi per chi non è umano (`nav`)
+- [x] Avversari guidati dal computer (`mind`): vedono, sentono, si riparano, sbagliano come una mano che trema
+- [x] Personaggio 3D animato (`people`)
+- [x] Tutti contro tutti e a squadre, tre difficoltà, menu, tabellone
+- [ ] **Regolare gli avversari** dopo le prove dell'autore: `Level::skill` e `Level::damage` in `mind.rs`
+- [ ] Granate; una seconda vita per l'arma (accessori)
+- [ ] Obiettivi: tenere una piazza, portare qualcosa
 
 ## 5. In rete
 
