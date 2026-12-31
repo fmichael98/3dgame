@@ -3,6 +3,14 @@
 Le scrive il gioco; le passa l'autore. Coordinate in pianta: est, nord, in
 metri dall'origine della mappa. Qui non si corregge niente.
 
+## Commit `cce5c1d` (31/12/2026)
+
+Niente di nuovo da segnalare. Prove fatte: 480.000 passi a caso per la città,
+correndo, saltando e scavalcando, e chi cammina ha sempre qualcosa di disegnato
+sotto i piedi; sei piazze e l'intera città giocabili. Dal parapetto di un ponte
+ora si salta nel fiume: il gioco lo sa, non è un difetto. Restano le due del
+commit `014eade`.
+
 ## Commit `a98f32a` (31/12/2026)
 
 Niente di nuovo da segnalare. La patina (`stains`) si legge e si disegna come

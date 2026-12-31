@@ -314,7 +314,8 @@ fn shoot_at_targets(
             me.refill();
         }
     }
-    if input.back {
+    // Who falls in the river starts again from where one shoots.
+    if input.back || world.is_sunk(me.body()) {
         let (stand, yaw) = range.stand();
         me.stand_at(world, stand, yaw);
     }

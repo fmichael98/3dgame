@@ -459,6 +459,7 @@ impl Skirmish {
         }
         if running {
             self.watch_the_edge(events);
+            self.watch_the_water(world, events);
         }
         for who in 0..self.fighters.len() {
             if self.fighters[who].rest() && self.phase != Phase::Over {
@@ -612,6 +613,17 @@ impl Skirmish {
     }
 
     /// The player comes back inside, or goes down.
+    /// Who falls in a river does not come out.
+    fn watch_the_water(&mut self, world: &World, events: &mut Vec<Event>) {
+        for who in 0..self.fighters.len() {
+            let one = &self.fighters[who];
+            if one.is_up() && world.is_sunk(one.body()) {
+                let gun = one.arms().held();
+                self.hurt((who, f32::MAX, Zone::Trunk), who, gun, events);
+            }
+        }
+    }
+
     fn watch_the_edge(&mut self, events: &mut Vec<Event>) {
         let player = &self.fighters[PLAYER];
         let fenced = self.rules.field == Field::Square && !player.body().is_ghost();
@@ -814,6 +826,18 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, Event::Match(MatchEvent::Down { who: PLAYER, .. })))
         );
+    }
+
+    #[test]
+    fn who_falls_in_the_water_goes_down_and_comes_back() {
+        let (world, mut game) = game(Format::Everyone, Level::Easy, 2);
+        play(&mut game, &world, 4);
+        game.fighters[PLAYER] = Fighter::new(&world, fixtures::POND_AT, 0.0, 1);
+        let falls = game.tallies[PLAYER].falls;
+        play(&mut game, &world, 2);
+        assert_eq!(game.tallies[PLAYER].falls, falls + 1);
+        play(&mut game, &world, 6);
+        assert!(!world.is_sunk(game.fighters[PLAYER].body()));
     }
 
     #[test]

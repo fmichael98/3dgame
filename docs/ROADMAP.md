@@ -33,6 +33,7 @@ request piccola. Finito, si spunta qui nella stessa pull request.
 - [ ] Luce indiretta: sonde per zona, calcolate una volta
 - [ ] DLSS (funzione `dlss` di Bevy) sulle RTX; altrimenti TAA o FSR
 - [ ] Riflessi di vetri e acqua
+- [ ] Texture che non si ripetono: lo shader descritto in `docs/PACCHETTO.md` della mappa («Non far vedere che si ripete»)
 
 ## 4. Giocare contro qualcuno
 

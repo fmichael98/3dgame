@@ -43,6 +43,8 @@ Le impostazioni (mouse, campo visivo, volume, grafica) restano salvate in `%APPD
 
 `--quality low|medium|high`, `--windowed`, `--size 1920x1080`, `--vsync`, `--map CARTELLA`, `--now` (salta il menu), `--mode tutti|squadre|poligono`, `--place "Piazza Tre Martiri"`, `--level facili|normali|difficili`, `--hour notte|giorno`, `--seed N`.
 
+Chi cade nel fiume va a terra e rientra.
+
 ## La minimappa
 
 In alto a sinistra, girata come si guarda. L'arancione sei tu; azzurri i compagni; rossi gli avversari, per due secondi dopo che hanno sparato.

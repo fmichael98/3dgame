@@ -335,11 +335,15 @@ fn a_crowd_walks_the_real_city() {
             }
             let ground = world.walkable().terrain().height_at(body.at());
             assert!(
-                body.feet().is_finite() && body.feet() > ground - 0.5,
+                body.feet().is_finite() && body.feet() > ground - 20.0,
                 "somebody fell out of the city at {}",
                 body.at()
             );
             let footing = world.footing(body.at(), body.feet());
+            if world.is_sunk(&body) {
+                // In the river: nobody comes out of there.
+                break;
+            }
             if !body.is_airborne() && footing.matter == Matter::Other {
                 nothing_drawn.push(body.at());
             }

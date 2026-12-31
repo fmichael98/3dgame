@@ -182,8 +182,8 @@ pub fn how(name: Gun, head: bool) -> String {
     format!("{}{head}", gun(name))
 }
 
-/// Who went down for having left the arena.
-pub const OUTSIDE: &str = "FUORI ZONA";
+/// Who went down for having left the arena, or in the river.
+pub const OUTSIDE: &str = "FUORI GIOCO";
 
 /// The word under the cross when the player brings somebody down.
 pub fn brought_down(who: Who, head: bool, streak: u32) -> String {
@@ -198,7 +198,7 @@ pub fn brought_down(who: Who, head: bool, streak: u32) -> String {
 /// Under the largest words when the player is down.
 pub fn down_by(by: Who, seconds: f32) -> String {
     let who = if by == PLAYER {
-        "Eri fuori dalla zona".to_owned()
+        "Fuori dalla zona, o in acqua".to_owned()
     } else {
         format!("Ti ha colpito {}", fighter(by))
     };
