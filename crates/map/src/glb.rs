@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use game_app::scenery::{Content, Crown, Mesh, Picture, Piece, Surface, Tree};
+use game_app::scenery::{Content, Cover, Crown, Mesh, Picture, Piece, Surface, Tree};
 use game_domain::grid::Area;
 use game_domain::matter::Matter;
 use game_domain::solid::{Block, SolidError};
@@ -122,7 +122,11 @@ impl Glb {
                         .normal_texture()
                         .map(|normal| normal.texture().source().index()),
                     occlusion_roughness: index(look.metallic_roughness_texture()),
-                    cut_out: material.alpha_mode() == gltf::material::AlphaMode::Mask,
+                    cover: match material.alpha_mode() {
+                        gltf::material::AlphaMode::Opaque => Cover::Whole,
+                        gltf::material::AlphaMode::Mask => Cover::CutOut,
+                        gltf::material::AlphaMode::Blend => Cover::Film,
+                    },
                 }
             })
             .collect()
@@ -134,12 +138,10 @@ impl Glb {
             surfaces
                 .iter()
                 .find(|surface| surface.colour == Some(index))
-                .map_or(Content::Data, |surface| {
-                    if surface.cut_out {
-                        Content::CutOut
-                    } else {
-                        Content::Colour
-                    }
+                .map_or(Content::Data, |surface| match surface.cover {
+                    Cover::Whole => Content::Colour,
+                    Cover::CutOut => Content::CutOut,
+                    Cover::Film => Content::Film,
                 })
         };
         let images: Vec<_> = self.document.images().collect();
@@ -251,8 +253,12 @@ pub fn crowns(near: &Glb, far: Option<&Glb>) -> Result<(Vec<Crown>, Vec<Tree>), 
     Ok((crowns, trees))
 }
 
-/// The triangles that stop a shot, zone by zone.
-pub fn blocks(pieces: &[(String, Piece)], city: Area) -> Result<Vec<Block>, GlbError> {
+/// The triangles that stop a shot, zone by zone; veils of dirt do not.
+pub fn blocks(
+    pieces: &[(String, Piece)],
+    surfaces: &[Surface],
+    city: Area,
+) -> Result<Vec<Block>, GlbError> {
     let near = |piece: &Piece| {
         let grown = Area {
             min: city.min - OUTSKIRTS,
@@ -264,9 +270,13 @@ pub fn blocks(pieces: &[(String, Piece)], city: Area) -> Result<Vec<Block>, GlbE
             .iter()
             .all(|[x, _, z]| grown.contains(Vec2::new(*x, -*z)))
     };
+    let is_film = |piece: &Piece| {
+        let surface = surfaces.get(piece.surface);
+        surface.is_some_and(|surface| surface.cover == Cover::Film)
+    };
     let mut zones: BTreeMap<&str, Vec<&Piece>> = BTreeMap::new();
     for (zone, piece) in pieces {
-        if !piece.matter.lets_shots_through() && near(piece) {
+        if !piece.matter.lets_shots_through() && !is_film(piece) && near(piece) {
             zones.entry(zone).or_default().push(piece);
         }
     }

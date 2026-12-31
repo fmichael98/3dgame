@@ -4,7 +4,7 @@ Il gioco legge il **pacchetto** della mappa, formato **1**. Il contratto è in
 `docs/PACCHETTO.md`, `docs/CAMMINABILITA.md` e `docs/MATERIALI.md` della repo
 `fmichael98/rimini`, ramo `insieme`.
 
-**Ultima mappa provata: commit `a8d3454`, 31/12/2026.** Lo stesso commit è in
+**Ultima mappa provata: commit `a98f32a`, 31/12/2026.** Lo stesso commit è in
 `mappa-commit.txt`, che legge il flusso di Windows.
 
 ## Farsi il pacchetto

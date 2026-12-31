@@ -60,7 +60,7 @@ fn halved(pixels: &[u8], side: usize, content: Content) -> Vec<u8> {
                 continue;
             }
             let weight = |at: usize| match content {
-                Content::CutOut => f32::from(pixels[at + 3]) + 0.01,
+                Content::CutOut | Content::Film => f32::from(pixels[at + 3]) + 0.01,
                 Content::Colour | Content::Data => 1.0,
             };
             let whole: f32 = four.iter().map(|at| weight(*at)).sum();
