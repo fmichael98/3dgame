@@ -3,6 +3,11 @@
 Le scrive il gioco; le passa l'autore. Coordinate in pianta: est, nord, in
 metri dall'origine della mappa. Qui non si corregge niente.
 
+## Commit `a8d3454` (31/12/2026)
+
+Le due qui sotto valgono ancora: il documento dice sempre `righe`. Le luci
+(`luci.json`, 1.894) si leggono bene e il gioco le usa tutte.
+
 ## Commit `014eade` (30/12/2026)
 
 1. **Contratto e file non coincidono: `camminabile.json`, `liberi`.**

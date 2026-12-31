@@ -166,6 +166,16 @@ impl Body {
         self.pitch
     }
 
+    /// How it moves on the plan, in metres per second.
+    pub fn velocity(&self) -> Vec2 {
+        self.velocity
+    }
+
+    /// How tall it is now, from the feet up.
+    pub fn tall(&self) -> f32 {
+        self.tall
+    }
+
     /// Speed over the ground.
     pub fn speed(&self) -> f32 {
         self.velocity.length()

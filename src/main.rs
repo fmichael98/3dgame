@@ -6,12 +6,17 @@
 // No console window next to the game on Windows (debug builds keep it).
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod drawer;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, ValueEnum};
-use game_client::config::{Hour, Script};
-use game_client::{Capture, ClientConfig, Quality, Viewpoint, WindowChoice};
+use drawer::FileDrawer;
+use game_app::domain::mind::Level;
+use game_app::ports::Drawer;
+use game_client::config::{Hour, Play, Quality, Script, Settings};
+use game_client::{Capture, ClientConfig, Viewpoint, WindowChoice};
 use game_map::Package;
 
 /// The folder of the package of the map, beside the program.
@@ -23,14 +28,27 @@ const MAP_FOLDER: &str = "rimini-mappa";
     about = "3dgame — si gioca dentro il centro storico di Rimini",
     version
 )]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a switch of the command line"
+)]
 struct Cli {
     /// La cartella del pacchetto della mappa (se non è accanto al programma).
     #[arg(long, value_name = "CARTELLA")]
     map: Option<PathBuf>,
-    /// Il luogo del poligono, come si chiama nella mappa.
-    #[arg(long, default_value = "Piazza Cavour")]
-    place: String,
-    /// Il seme: lo stesso seme dà gli stessi bersagli.
+    /// Salta il menu e comincia subito.
+    #[arg(long)]
+    now: bool,
+    /// Che cosa si gioca (senza: come l'ultima volta).
+    #[arg(long, value_enum)]
+    mode: Option<ModeArg>,
+    /// Il luogo, come si chiama nella mappa.
+    #[arg(long)]
+    place: Option<String>,
+    /// Quanto sono bravi gli avversari.
+    #[arg(long, value_enum)]
+    level: Option<LevelArg>,
+    /// Il seme: lo stesso seme dà gli stessi bersagli e gli stessi avversari.
     #[arg(long, default_value_t = 1)]
     seed: u64,
     /// Finestra invece che schermo intero.
@@ -42,12 +60,12 @@ struct Cli {
     /// Aspetta lo schermo prima di mostrare un fotogramma.
     #[arg(long)]
     vsync: bool,
-    /// Qualità grafica.
-    #[arg(long, value_enum, default_value_t = QualityArg::High)]
-    quality: QualityArg,
-    /// L'ora: di notte o di giorno.
-    #[arg(long, value_enum, default_value_t = HourArg::Notte)]
-    hour: HourArg,
+    /// Qualità grafica (senza: come l'ultima volta).
+    #[arg(long, value_enum)]
+    quality: Option<QualityArg>,
+    /// L'ora, di notte o di giorno (senza: come l'ultima volta).
+    #[arg(long, value_enum)]
+    hour: Option<HourArg>,
     /// Fa saltare alla scheda ciò che sta dietro una casa (in prova: con
     /// Bevy 0.20 ciò che si muove a tratti sparisce).
     #[arg(long)]
@@ -74,6 +92,20 @@ struct Cli {
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
+enum ModeArg {
+    Tutti,
+    Squadre,
+    Poligono,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum LevelArg {
+    Facili,
+    Normali,
+    Difficili,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
 enum QualityArg {
     Low,
     Medium,
@@ -95,6 +127,8 @@ enum ScriptArg {
     Pistol,
     Reload,
     Run,
+    Bot,
+    Watch,
 }
 
 fn parse_size(text: &str) -> Result<(u32, u32), String> {
@@ -150,10 +184,52 @@ fn folder(given: Option<PathBuf>, name: &str) -> PathBuf {
         .unwrap_or_else(|| std::path::absolute(name).unwrap_or_else(|_| PathBuf::from(name)))
 }
 
+/// The choices of the last time, and over them those of the command line.
+/// Pictures start from the usual ones: they must not depend on who played.
+fn settings(cli: &Cli, drawer: &FileDrawer) -> Settings {
+    let kept = drawer.read().filter(|_| cli.capture.is_none());
+    let mut chosen = Settings::read(&kept.unwrap_or_default());
+    if let Some(mode) = cli.mode {
+        chosen.play = match mode {
+            ModeArg::Tutti => Play::Everyone,
+            ModeArg::Squadre => Play::Sides,
+            ModeArg::Poligono => Play::Range,
+        };
+    }
+    if let Some(level) = cli.level {
+        chosen.level = match level {
+            LevelArg::Facili => Level::Easy,
+            LevelArg::Normali => Level::Normal,
+            LevelArg::Difficili => Level::Hard,
+        };
+    }
+    if let Some(quality) = cli.quality {
+        chosen.quality = match quality {
+            QualityArg::Low => Quality::Low,
+            QualityArg::Medium => Quality::Medium,
+            QualityArg::High => Quality::High,
+        };
+    }
+    if let Some(hour) = cli.hour {
+        chosen.hour = match hour {
+            HourArg::Notte => Hour::Night,
+            HourArg::Giorno => Hour::Day,
+        };
+    }
+    if let Some(place) = &cli.place {
+        chosen.place.clone_from(place);
+    }
+    chosen.vsync |= cli.vsync;
+    chosen.fullscreen &= !cli.windowed && cli.size.is_none();
+    chosen
+}
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    let drawer = FileDrawer::usual();
+    let settings = settings(&cli, &drawer);
     let package = Package(folder(cli.map, MAP_FOLDER));
-    let window = match (cli.size, cli.windowed || cli.capture.is_some()) {
+    let window = match (cli.size, !settings.fullscreen || cli.capture.is_some()) {
         (Some((width, height)), _) => WindowChoice::Windowed { width, height },
         (None, true) => WindowChoice::Windowed {
             width: 1280,
@@ -164,18 +240,9 @@ fn main() -> ExitCode {
     let config = ClientConfig {
         assets_dir: folder(cli.assets, "assets"),
         window,
-        vsync: cli.vsync,
-        quality: match cli.quality {
-            QualityArg::Low => Quality::Low,
-            QualityArg::Medium => Quality::Medium,
-            QualityArg::High => Quality::High,
-        },
-        hour: match cli.hour {
-            HourArg::Notte => Hour::Night,
-            HourArg::Giorno => Hour::Day,
-        },
+        settings,
+        straight_in: cli.now,
         skip_hidden: cli.skip_hidden,
-        place: cli.place,
         seed: cli.seed,
         viewpoint: cli.start,
         capture: cli.capture.map(|folder| Capture {
@@ -190,10 +257,12 @@ fn main() -> ExitCode {
                 ScriptArg::Pistol => Script::Pistol,
                 ScriptArg::Reload => Script::Reload,
                 ScriptArg::Run => Script::Run,
+                ScriptArg::Bot => Script::Bot,
+                ScriptArg::Watch => Script::Watch,
             },
         }),
     };
-    if game_client::run(Box::new(package), config).is_success() {
+    if game_client::run(Box::new(package), Box::new(drawer), config).is_success() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE

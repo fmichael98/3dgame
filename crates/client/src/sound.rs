@@ -1,16 +1,20 @@
-//! Every sound of the game. Each has a name: if `assets/suoni/<name>.wav` is
-//! there it is that one, otherwise it is made from numbers when the game
-//! starts (noise, filters, falling tones). So recordings can take their
-//! place one by one, and the game is never silent without them.
+//! Every sound of the game. Each has a name: if `assets/suoni/<name>.wav`, or
+//! `<name>_1.wav` and those that follow, are there it is one of them;
+//! otherwise it is made from numbers when the game starts (noise, filters,
+//! falling tones). So recordings can take their place one by one, and the
+//! game is never silent without them.
 
 use std::path::Path;
 
 use bevy::audio::{AudioSource, PlaybackMode, Volume};
 use bevy::prelude::*;
 use game_app::domain::body::Stirred;
+use game_app::domain::event::{MatchEvent, PLAYER, Who};
+use game_app::domain::fighter::Zone;
 use game_app::domain::matter::{Break, Matter};
 use game_app::domain::range::RangeEvent;
 use game_app::domain::rng::DetRng;
+use game_app::domain::solid::Ray;
 use game_app::domain::target::Part;
 use game_app::domain::weapon::{Gun, Report};
 use game_app::session::{Event, Struck};
@@ -21,22 +25,29 @@ use crate::flow::{Happened, Screen, Session, Step};
 /// Samples per second.
 const RATE: u32 = 44_100;
 
+/// A sound in one or more takes: never twice the same.
+type Takes = Vec<Handle<AudioSource>>;
+
 /// The sounds, ready to play.
 #[derive(Resource, Debug)]
 struct Sounds {
-    /// By gun.
-    shots: Vec<Handle<AudioSource>>,
-    empty: Handle<AudioSource>,
-    magazine_out: Handle<AudioSource>,
-    magazine_in: Handle<AudioSource>,
+    /// By gun: near by, and from the other side of the square.
+    shots: Vec<[Takes; 2]>,
+    empty: Takes,
+    magazine_out: Takes,
+    magazine_in: Takes,
     /// By way of breaking.
-    impacts: Vec<(Break, Handle<AudioSource>)>,
-    steel: Handle<AudioSource>,
+    impacts: Vec<(Break, Takes)>,
+    steel: Takes,
     /// Hard, soft, hollow.
-    steps: [Handle<AudioSource>; 3],
-    slide: Handle<AudioSource>,
-    tick: Handle<AudioSource>,
-    bell: Handle<AudioSource>,
+    steps: [Takes; 3],
+    slide: Takes,
+    tick: Takes,
+    bell: Takes,
+    /// Somebody is hit; the player is; a shot passes by.
+    body: Takes,
+    hurt: Takes,
+    whizz: Takes,
 }
 
 /// See the [module docs](self).
@@ -45,7 +56,7 @@ pub struct SoundPlugin;
 
 impl Plugin for SoundPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(OnEnter(Screen::Playing), make).add_systems(
+        app.add_systems(OnExit(Screen::Loading), make).add_systems(
             Update,
             play.in_set(Step::View).run_if(in_state(Screen::Playing)),
         );
@@ -183,6 +194,32 @@ fn shot(rng: &mut DetRng, gun: Gun) -> AudioSource {
     wave.file(0.95)
 }
 
+/// The same shot from far away: the houses have eaten its crack.
+fn far_shot(rng: &mut DetRng, gun: Gun) -> AudioSource {
+    let (thump, tail) = match gun {
+        Gun::Corso => ((110.0, 42.0), 0.42),
+        Gun::Pigna => ((130.0, 55.0), 0.3),
+    };
+    let mut wave = Wave::silence(1.4)
+        .noise(
+            rng,
+            (0.0, 0.07),
+            1.3,
+            &[Pass::Low(900.0), Pass::Low(1400.0), Pass::High(70.0)],
+        )
+        .tone((0.0, 0.12), 0.9, thump)
+        .noise(
+            rng,
+            (0.02, tail),
+            0.6,
+            &[Pass::Low(520.0), Pass::High(60.0)],
+        );
+    for (late, loud) in [(0.12, 0.5), (0.26, 0.32), (0.43, 0.2)] {
+        wave = wave.noise(rng, (late, 0.13), loud, &[Pass::Low(700.0)]);
+    }
+    wave.file(0.9)
+}
+
 fn click(rng: &mut DetRng, tone: f32, loud: f32) -> Wave {
     Wave::silence(0.16)
         .noise(rng, (0.0, 0.008), 0.9 * loud, &[Pass::High(1800.0)])
@@ -250,21 +287,32 @@ fn footstep(rng: &mut DetRng, low: f32, high: f32, thud: f32) -> AudioSource {
         .file(0.5)
 }
 
-/// The recording with this name, if there is one, or the sound made here.
-fn recorded(folder: &Path, name: &str, made: AudioSource) -> AudioSource {
-    match std::fs::read(folder.join(name).with_extension("wav")) {
+/// The recordings with this name, if there are any, or the sound made here.
+fn recorded(folder: &Path, name: &str, made: AudioSource) -> Vec<AudioSource> {
+    let read = |name: String| {
+        let bytes = std::fs::read(folder.join(&name).with_extension("wav")).ok()?;
         // Anything else would silence the game when it is played.
-        Ok(bytes) if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") => {
-            AudioSource {
-                bytes: bytes.into(),
-            }
+        let sound = bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE");
+        if !sound {
+            warn!("{name}.wav is not a WAV file: it is left out");
         }
-        Ok(_) => {
-            warn!("{name}.wav is not a WAV file: the sound made here takes its place");
-            made
-        }
-        Err(_) => made,
+        sound.then(|| AudioSource {
+            bytes: bytes.into(),
+        })
+    };
+    let numbered = (1..).map_while(|take| {
+        let name = format!("{name}_{take}");
+        let there = folder.join(&name).with_extension("wav").is_file();
+        there.then(|| read(name))
+    });
+    let mut takes: Vec<AudioSource> = read(name.to_owned())
+        .into_iter()
+        .chain(numbered.flatten())
+        .collect();
+    if takes.is_empty() {
+        takes.push(made);
     }
+    takes
 }
 
 /// The name of the recording of a shot against what breaks this way.
@@ -286,7 +334,10 @@ fn make(
     mut sources: ResMut<Assets<AudioSource>>,
 ) {
     let folder = config.assets_dir.join("suoni");
-    let mut add = |name: &str, made: AudioSource| sources.add(recorded(&folder, name, made));
+    let mut add = |name: &str, made: AudioSource| -> Takes {
+        let takes = recorded(&folder, name, made).into_iter();
+        takes.map(|take| sources.add(take)).collect()
+    };
     let rng = &mut DetRng::new(0x50_4E_44);
     let breaks = [
         Break::Crumbles,
@@ -320,7 +371,8 @@ fn make(
                     Gun::Corso => "sparo_corso",
                     Gun::Pigna => "sparo_pigna",
                 };
-                add(name, shot(rng, *gun))
+                let far = format!("{name}_lontano");
+                [add(name, shot(rng, *gun)), add(&far, far_shot(rng, *gun))]
             })
             .collect(),
         empty: add("vuoto", click(rng, 2100.0, 0.6).file(0.5)),
@@ -344,8 +396,175 @@ fn make(
                 .file(0.6),
         ),
         bell: add("campana", bell.file(0.7)),
+        body: add(
+            "corpo",
+            Wave::silence(0.25)
+                .tone((0.0, 0.05), 1.0, (170.0, 70.0))
+                .noise(rng, (0.0, 0.03), 0.7, &[Pass::Low(1400.0)])
+                .file(0.7),
+        ),
+        hurt: add(
+            "ferito",
+            Wave::silence(0.4)
+                .tone((0.0, 0.1), 1.2, (120.0, 46.0))
+                .noise(rng, (0.0, 0.05), 0.8, &[Pass::Low(700.0)])
+                .file(0.9),
+        ),
+        whizz: add(
+            "fischio",
+            Wave::silence(0.22)
+                .noise(
+                    rng,
+                    (0.0, 0.035),
+                    1.0,
+                    &[Pass::High(2200.0), Pass::Low(6500.0)],
+                )
+                .file(0.6),
+        ),
     };
     commands.insert_resource(sounds);
+}
+
+/// From here on a shot is heard as from far away, in metres.
+const FAR: f32 = 38.0;
+
+/// Who plays the sounds of a step.
+struct Voice<'a, 'w, 's> {
+    commands: &'a mut Commands<'w, 's>,
+    session: &'a Session,
+    /// The ear of the player.
+    ear: Vec3,
+    rng: DetRng,
+}
+
+impl Voice<'_, '_, '_> {
+    /// How loud something is `far` metres away: half at `half` metres. The
+    /// player underneath divides by the square of the distance, which is too
+    /// much for a game: it is given back.
+    fn carried(far: f32, half: f32) -> f32 {
+        (far * far).max(1.0) / (1.0 + far / half).powi(2) * 2.0
+    }
+
+    fn play(&mut self, takes: &Takes, loud: f32, at: Option<Vec3>) {
+        let Some(take) = self.rng.below(takes.len()).and_then(|pick| takes.get(pick)) else {
+            return;
+        };
+        let settings = PlaybackSettings {
+            mode: PlaybackMode::Despawn,
+            volume: Volume::Linear(loud),
+            // Never twice exactly the same.
+            speed: self.rng.between(0.94, 1.06),
+            spatial: at.is_some(),
+            ..default()
+        };
+        let place = Transform::from_translation(at.unwrap_or_default());
+        self.commands
+            .spawn((AudioPlayer(take.clone()), settings, place));
+    }
+
+    /// In the ears.
+    fn near(&mut self, takes: &Takes, loud: f32) {
+        self.play(takes, loud, None);
+    }
+
+    /// Somewhere in the city; `half` says how far it carries.
+    fn there(&mut self, takes: &Takes, loud: f32, at: Vec3, half: f32) {
+        let loud = loud * Self::carried(at.distance(self.ear), half);
+        self.play(takes, loud, Some(at));
+    }
+
+    /// Of somebody: one's own sounds are in the ears.
+    fn of(&mut self, who: Who, takes: &Takes, loud: f32, half: f32) {
+        if who == PLAYER {
+            self.near(takes, loud);
+        } else if let Some(one) = self.session.0.fighters().get(who) {
+            self.there(takes, loud, one.chest(), half);
+        }
+    }
+
+    fn shot(&mut self, sounds: &Sounds, who: Who, ray: &Ray, end: Option<&Struck>) {
+        let gun = self
+            .session
+            .0
+            .fighters()
+            .get(who)
+            .map_or(0, |one| one.arms().held() as usize);
+        if let Some([near, far]) = sounds.shots.get(gun) {
+            let away = ray.from().distance(self.ear);
+            let takes = if away > FAR { far } else { near };
+            self.of(who, takes, 0.5, 26.0);
+        }
+        match end {
+            Some(Struck::City(hit)) => {
+                let breaks = hit.matter.breaks();
+                let near = hit.point.distance(self.ear) < 40.0;
+                if let Some((_, takes)) = sounds.impacts.iter().find(|(of, _)| *of == breaks)
+                    && (who == PLAYER || near)
+                {
+                    self.there(takes, 0.4, hit.point, 14.0);
+                }
+                // One that passes near the head is heard.
+                let gap = self.ear - ray.from();
+                let along = gap.dot(ray.towards());
+                let aside = (gap - ray.towards() * along).length();
+                if who != PLAYER && aside < 2.2 && along > 3.0 && along < hit.distance {
+                    self.near(&sounds.whizz, 0.5 - aside * 0.15);
+                }
+            }
+            Some(Struck::Fighter { who: PLAYER, .. }) => self.near(&sounds.hurt, 0.6),
+            Some(Struck::Fighter { at, .. }) => self.there(&sounds.body, 0.4, *at, 10.0),
+            _ => {}
+        }
+    }
+
+    fn body(&mut self, sounds: &Sounds, who: Who, stirred: Stirred) {
+        match stirred {
+            Stirred::Step(on) => {
+                // Who creeps is not heard; who runs is heard more.
+                let speed = self.session.0.fighters().get(who);
+                let speed = speed.map_or(0.0, |one| one.body().speed());
+                let loud = 0.03 + 0.03 * speed;
+                self.of(who, &sounds.steps[footing(on)], loud, 7.0);
+            }
+            Stirred::Jumped => self.of(who, &sounds.steps[1], 0.12, 6.0),
+            Stirred::Landed(on, speed) => {
+                let loud = (speed * 0.07).min(0.6);
+                self.of(who, &sounds.steps[footing(on)], loud, 7.0);
+            }
+            Stirred::Slid(_) => self.of(who, &sounds.slide, 0.3, 7.0),
+        }
+    }
+
+    fn at_the_match(&mut self, sounds: &Sounds, event: MatchEvent) {
+        match event {
+            MatchEvent::Hurt {
+                by: PLAYER, zone, ..
+            } => {
+                let loud = if zone == Zone::Head { 0.5 } else { 0.3 };
+                self.near(&sounds.tick, loud);
+            }
+            MatchEvent::Down { who, by, .. } if by == PLAYER && who != by => {
+                self.near(&sounds.steel, 0.4);
+            }
+            MatchEvent::Started | MatchEvent::Over => self.near(&sounds.bell, 0.5),
+            _ => {}
+        }
+    }
+
+    fn at_the_range(&mut self, sounds: &Sounds, event: RangeEvent) {
+        match event {
+            RangeEvent::TargetHit { part, down, .. } => {
+                let loud = if part == Part::Head || down {
+                    0.5
+                } else {
+                    0.28
+                };
+                self.near(&sounds.steel, loud);
+            }
+            RangeEvent::CountdownStarted => self.near(&sounds.tick, 0.4),
+            RangeEvent::Started | RangeEvent::Ended(_) => self.near(&sounds.bell, 0.5),
+        }
+    }
 }
 
 fn play(
@@ -358,60 +577,26 @@ fn play(
     let Some(sounds) = sounds else { return };
     for Happened(event) in happened.read() {
         *chance += 1;
-        // Never twice exactly the same.
-        let pace = DetRng::new(*chance).between(0.94, 1.06);
-        // In the ears, or somewhere in the city.
-        let mut sound = |source: &Handle<AudioSource>, loud: f32, at: Option<Vec3>| {
-            let settings = PlaybackSettings {
-                mode: PlaybackMode::Despawn,
-                volume: Volume::Linear(loud),
-                speed: pace,
-                spatial: at.is_some(),
-                ..default()
-            };
-            let place = Transform::from_translation(at.unwrap_or_default());
-            commands.spawn((AudioPlayer(source.clone()), settings, place));
+        let mut voice = Voice {
+            commands: &mut commands,
+            ear: session.0.body().eye(),
+            session: &session,
+            rng: DetRng::new(*chance),
         };
         match event {
-            Event::Shot { end, .. } => {
-                if let Some(shot) = sounds.shots.get(session.0.arms().held() as usize) {
-                    sound(shot, 0.55, None);
-                }
-                if let Some(Struck::City(hit)) = end {
-                    let breaks = hit.matter.breaks();
-                    let found = sounds.impacts.iter().find(|(of, _)| *of == breaks);
-                    if let Some((_, source)) = found {
-                        // Sounds fade with distance: far walls are helped.
-                        sound(source, 2.0 + hit.distance * 0.25, Some(hit.point));
-                    }
-                }
+            Event::Shot { who, ray, end } => voice.shot(&sounds, *who, ray, end.as_ref()),
+            Event::Gun(who, report) => {
+                let takes = match report {
+                    Report::Empty => &sounds.empty,
+                    Report::ReloadStarted => &sounds.magazine_out,
+                    Report::Reloaded | Report::Taken(_) => &sounds.magazine_in,
+                    Report::Fired(_) => continue,
+                };
+                voice.of(*who, takes, 0.45, 5.0);
             }
-            Event::Gun(Report::Empty) => sound(&sounds.empty, 0.5, None),
-            Event::Gun(Report::ReloadStarted) => sound(&sounds.magazine_out, 0.5, None),
-            Event::Gun(Report::Reloaded | Report::Taken(_)) => {
-                sound(&sounds.magazine_in, 0.5, None);
-            }
-            Event::Gun(Report::Fired(_)) => {}
-            Event::Body(stirred) => match stirred {
-                Stirred::Step(on) => sound(&sounds.steps[footing(*on)], 0.16, None),
-                Stirred::Jumped => sound(&sounds.steps[1], 0.12, None),
-                Stirred::Landed(on, speed) => {
-                    sound(&sounds.steps[footing(*on)], (speed * 0.07).min(0.6), None);
-                }
-                Stirred::Slid(_) => sound(&sounds.slide, 0.3, None),
-            },
-            Event::Range(event) => match event {
-                RangeEvent::TargetHit { part, down, .. } => {
-                    let loud = if *part == Part::Head || *down {
-                        0.5
-                    } else {
-                        0.28
-                    };
-                    sound(&sounds.steel, loud, None);
-                }
-                RangeEvent::CountdownStarted => sound(&sounds.tick, 0.4, None),
-                RangeEvent::Started | RangeEvent::Ended(_) => sound(&sounds.bell, 0.5, None),
-            },
+            Event::Body(who, stirred) => voice.body(&sounds, *who, *stirred),
+            Event::Match(event) => voice.at_the_match(&sounds, *event),
+            Event::Range(event) => voice.at_the_range(&sounds, *event),
         }
     }
 }
@@ -457,9 +642,22 @@ mod tests {
         let real = Wave::silence(0.2).file(1.0);
         std::fs::write(folder.join("vero.wav"), &real.bytes).expect("written");
         std::fs::write(folder.join("rotto.wav"), b"not a sound").expect("written");
-        assert_eq!(recorded(&folder, "vero", made()).bytes, real.bytes);
-        assert_eq!(recorded(&folder, "rotto", made()).bytes, made().bytes);
-        assert_eq!(recorded(&folder, "manca", made()).bytes, made().bytes);
+        for take in 1..=3 {
+            std::fs::write(folder.join(format!("tanti_{take}.wav")), &real.bytes).expect("written");
+        }
+        let found = |name| recorded(&folder, name, made());
+        assert_eq!(found("vero")[0].bytes, real.bytes);
+        assert_eq!(found("rotto")[0].bytes, made().bytes);
+        assert_eq!(found("manca")[0].bytes, made().bytes);
+        assert_eq!(found("tanti").len(), 3);
+    }
+
+    #[test]
+    fn what_is_far_is_fainter_but_heard() {
+        // What is left once the player underneath has divided.
+        let heard = |far: f32| Voice::carried(far, 26.0) / (far * far).max(1.0);
+        assert!(heard(5.0) > heard(20.0) && heard(20.0) > heard(80.0));
+        assert!(heard(80.0) > 0.1, "{}", heard(80.0));
     }
 
     #[test]

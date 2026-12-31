@@ -6,8 +6,13 @@
 //! * What happened in a step goes out as [`Happened`] messages.
 //! * Only this module changes the [`Session`].
 
+use std::sync::Arc;
+
 use bevy::prelude::*;
+use game_app::domain::fighter::Fighter;
+use game_app::domain::math::{lerp, wrap_angle};
 use game_app::domain::units::TICK_RATE;
+use game_app::domain::world::World;
 use game_app::ports::Origin;
 use game_app::session::{self, Event, Input};
 
@@ -17,6 +22,8 @@ pub enum Screen {
     /// The city is being prepared.
     #[default]
     Loading,
+    /// Choosing what to play.
+    Menu,
     /// Playing.
     Playing,
     /// The city could not be prepared.
@@ -34,7 +41,15 @@ pub enum Step {
     Effects,
 }
 
-/// The game in progress. Present from the moment the city is ready.
+/// The city, for who needs it when nobody is playing.
+#[derive(Resource, Debug, Clone)]
+pub struct Town(pub Arc<World>);
+
+/// The places with room for a match.
+#[derive(Resource, Debug, Clone)]
+pub struct Arenas(pub Vec<String>);
+
+/// The game in progress. Present only while playing.
 #[derive(Resource, Debug)]
 pub struct Session(pub session::Session);
 
@@ -84,11 +99,45 @@ pub struct Eyes {
     pub aim: f32,
 }
 
-/// The eyes at the last two steps.
-#[derive(Resource, Debug, Default, Clone, Copy)]
+/// Where somebody stands and looks.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Stand {
+    /// The feet, in the world.
+    pub feet: Vec3,
+    /// Which way they look.
+    pub yaw: f32,
+    /// Up or down.
+    pub pitch: f32,
+}
+
+impl Stand {
+    fn of(fighter: &Fighter) -> Self {
+        let body = fighter.body();
+        Self {
+            feet: Vec3::new(body.at().x, body.feet(), -body.at().y),
+            yaw: body.yaw(),
+            pitch: body.pitch(),
+        }
+    }
+
+    fn between(self, now: Self, part: f32) -> Self {
+        if self.feet.distance_squared(now.feet) > 4.0 {
+            return now;
+        }
+        Self {
+            feet: self.feet.lerp(now.feet, part),
+            yaw: self.yaw + wrap_angle(now.yaw - self.yaw) * part,
+            pitch: lerp(self.pitch, now.pitch, part),
+        }
+    }
+}
+
+/// The eyes, and everybody, at the last two steps.
+#[derive(Resource, Debug, Default, Clone)]
 pub struct Seen {
     before: Eyes,
     now: Eyes,
+    people: Vec<(Stand, Stand)>,
 }
 
 impl Seen {
@@ -103,7 +152,28 @@ impl Seen {
         }
     }
 
+    /// Where somebody is drawn, this part of the way.
+    pub fn stand(&self, who: usize, part: f32) -> Stand {
+        let (before, now) = self.people.get(who).copied().unwrap_or_default();
+        before.between(now, part.clamp(0.0, 1.0))
+    }
+
+    /// Everything as it is now, at the beginning of a game.
+    fn at_rest(session: &session::Session) -> Self {
+        let eyes = eyes_of(session);
+        let here = |fighter| (Stand::of(fighter), Stand::of(fighter));
+        Self {
+            before: eyes,
+            now: eyes,
+            people: session.fighters().iter().map(here).collect(),
+        }
+    }
+
     fn follow(&mut self, session: &session::Session) {
+        for ((before, now), fighter) in self.people.iter_mut().zip(session.fighters()) {
+            *before = *now;
+            *now = Stand::of(fighter);
+        }
         let now = eyes_of(session);
         // Being put somewhere else is not a movement to smooth out.
         let jumped = now.at.distance_squared(self.now.at) > 4.0;
@@ -158,14 +228,11 @@ fn tick(
 }
 
 /// Starts a game that has just been prepared.
-pub fn begin(commands: &mut Commands, session: session::Session, origin: Origin) {
-    let eyes = eyes_of(&session);
-    commands.insert_resource(Seen {
-        before: eyes,
-        now: eyes,
-    });
+pub fn begin(commands: &mut Commands, session: session::Session) {
+    commands.insert_resource(Seen::at_rest(&session));
+    commands.insert_resource(Asked::default());
+    commands.insert_resource(Paused(false));
     commands.insert_resource(Session(session));
-    commands.insert_resource(MapOrigin(origin));
 }
 
 #[cfg(test)]
@@ -195,6 +262,7 @@ mod tests {
         let seen = Seen {
             before: eyes(1.0),
             now: eyes(3.0),
+            people: Vec::new(),
         };
         assert_eq!(seen.between(0.5).at.x, 2.0);
         assert_eq!(seen.between(7.0).at.x, 3.0);

@@ -9,9 +9,12 @@ use std::sync::Arc;
 use game_app::session::Session;
 use game_domain::body::{Body, Moves, RADIUS, TALL};
 use game_domain::matter::Matter;
+use game_domain::mind::Level;
 use game_domain::rng::DetRng;
+use game_domain::skirmish::{Format, Rules, Skirmish};
 use game_domain::solid::Ray;
 use game_domain::units::Axis;
+use game_domain::weapon::Hands;
 use game_map::{Package, PackageError};
 use glam::{Vec2, Vec3};
 use serde_json::{Value, json};
@@ -272,10 +275,10 @@ fn the_real_city_is_one_to_play_in() {
     let started = std::time::Instant::now();
     let game = Session::at_the_range(Arc::clone(&world), "Piazza Cavour", 1).expect("a range");
     println!("range laid in {:.3} s", started.elapsed().as_secs_f32());
-    for target in game.range().targets() {
+    for target in game.range().expect("a range").targets() {
         println!("  {:?}", target.post);
     }
-    assert!(game.range().targets().len() >= 10);
+    assert!(game.range().expect("a range").targets().len() >= 10);
     // Every place with a name is somewhere one can stand.
     for place in world.places() {
         let near = world.free_near(place.seen_from, 0.32, 1.8);
@@ -340,4 +343,61 @@ fn a_crowd_walks_the_real_city() {
         nothing_drawn.len() * 100 < 400 * 40,
         "more than one in a hundred"
     );
+}
+
+/// A match in every square of the real city that has room for one: how long
+/// it takes to prepare, how it goes, and that nobody gets stuck for good.
+#[test]
+#[ignore = "needs the package of the map (GAME_MAP)"]
+fn the_real_squares_are_arenas() {
+    let folder = std::env::var_os("GAME_MAP").expect("GAME_MAP says where the package is");
+    let world = Package(folder.into())
+        .read(&mut |_| ())
+        .expect("the city")
+        .world;
+    let rules = Rules::usual(Format::Everyone, Level::Normal);
+    let mut played = 0;
+    for name in [
+        "Piazza Cavour",
+        "Piazza Tre Martiri",
+        "Castel Sismondo",
+        "Ponte di Tiberio",
+        "Arco d'Augusto",
+        "Tempio Malatestiano",
+    ] {
+        let place = world.place(name).expect("a place");
+        let started = std::time::Instant::now();
+        let mut game = match Skirmish::around(&world, place, rules, 7) {
+            Ok(game) => game,
+            Err(problem) => {
+                println!("{problem}");
+                continue;
+            }
+        };
+        let ready = started.elapsed().as_secs_f32();
+        let started = std::time::Instant::now();
+        let (mut events, mut still) = (Vec::new(), vec![0u32; 8]);
+        let mut slowest = 0.0_f32;
+        for _ in 0..60 * 120 {
+            let step = std::time::Instant::now();
+            game.step(&world, &Moves::default(), Hands::default(), &mut events);
+            slowest = slowest.max(step.elapsed().as_secs_f32());
+            for (one, still) in game.fighters().iter().zip(&mut still).skip(1) {
+                *still += u32::from(one.is_up() && one.body().speed() < 0.2);
+            }
+        }
+        let took = started.elapsed().as_secs_f32() / 7.2;
+        let downs: Vec<_> = game.tallies().iter().map(|tally| tally.downs).collect();
+        let still: Vec<_> = still.iter().map(|steps| steps / 72).collect();
+        println!(
+            "{name}: ready in {ready:.2} s, {took:.3} ms a step (slowest {:.1}), downs {downs:?}, still {still:?} %",
+            slowest * 1000.0
+        );
+        assert!(
+            downs.iter().sum::<u32>() > 4,
+            "nobody finds anybody at {name}"
+        );
+        played += 1;
+    }
+    assert!(played >= 4);
 }

@@ -5,12 +5,13 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use bevy::prelude::*;
+use game_app::domain::world::World;
 use game_app::ports::{CitySource, Origin};
 use game_app::session;
 
 use crate::city::{self, Prepared};
 use crate::config::ClientConfig;
-use crate::flow::{self, Screen};
+use crate::flow::{self, Arenas, MapOrigin, Screen, Town};
 use crate::look::{Fonts, palette, written};
 use crate::text;
 
@@ -21,7 +22,17 @@ enum Note {
     /// It could not go on.
     Failed(String),
     /// Everything is ready.
-    Ready(Box<(session::Session, Prepared, Origin)>),
+    Ready(Box<Ready>),
+}
+
+/// What the thread has prepared.
+struct Ready {
+    town: Town,
+    arenas: Arenas,
+    /// A game to start at once.
+    game: Option<session::Session>,
+    prepared: Prepared,
+    origin: Origin,
 }
 
 /// Where the city comes from, until the thread takes it, and what the
@@ -80,19 +91,46 @@ fn prepare(
         .load(&mut |stage| say(text::stage(stage)))
         .map_err(|e| e.to_string())?;
     say(text::LAYING);
-    let mut game = session::Session::at_the_range(Arc::new(city.world), &config.place, config.seed)
+    let world = Arc::new(city.world);
+    let arenas = Arenas(if config.straight_in {
+        Vec::new()
+    } else {
+        session::arenas(&world)
+    });
+    let game = if config.straight_in {
+        Some(straight_in(config, &world)?)
+    } else {
+        None
+    };
+    say(text::DRESSING);
+    let prepared = city::prepare(city.scenery);
+    Ok(Note::Ready(Box::new(Ready {
+        town: Town(world),
+        arenas,
+        game,
+        prepared,
+        origin: city.origin,
+    })))
+}
+
+/// The game asked for on the command line.
+fn straight_in(config: &ClientConfig, world: &Arc<World>) -> Result<session::Session, String> {
+    let chosen = &config.settings;
+    let place = if chosen.place.is_empty() {
+        let first = world.places().first();
+        first.map(|place| place.name.clone()).unwrap_or_default()
+    } else {
+        chosen.place.clone()
+    };
+    let (world, seed) = (Arc::clone(world), config.seed);
+    let mut game = session::Session::begin(world, &place, chosen.mode(), seed)
         .map_err(|problem| problem.to_string())?;
     if let Some(view) = config.viewpoint {
         let yaw = game_app::domain::math::yaw_of_bearing(view.bearing);
-        game.stand_at(
-            Vec2::new(view.east, view.north),
-            yaw,
-            view.pitch.to_radians(),
-        );
+        let at = Vec2::new(view.east, view.north);
+        game.stand_at(at, yaw, view.pitch.to_radians());
     }
-    say(text::DRESSING);
-    let prepared = city::prepare(city.scenery);
-    Ok(Note::Ready(Box::new((game, prepared, city.origin))))
+    Ok(game)
 }
 
 fn begin(
@@ -206,7 +244,13 @@ fn follow(
                 screen.set(Screen::Failed);
             }
             Note::Ready(ready) => {
-                let (game, prepared, origin) = *ready;
+                let Ready {
+                    town,
+                    arenas,
+                    game,
+                    prepared,
+                    origin,
+                } = *ready;
                 info!(
                     "map {} of {}: {} triangles, {} pieces, {} trees",
                     origin.commit,
@@ -222,8 +266,15 @@ fn follow(
                     &mut images,
                     &mut materials,
                 );
-                flow::begin(&mut commands, game, origin);
-                screen.set(Screen::Playing);
+                commands.insert_resource(town);
+                commands.insert_resource(arenas);
+                commands.insert_resource(MapOrigin(origin));
+                if let Some(game) = game {
+                    flow::begin(&mut commands, game);
+                    screen.set(Screen::Playing);
+                } else {
+                    screen.set(Screen::Menu);
+                }
             }
         }
     }

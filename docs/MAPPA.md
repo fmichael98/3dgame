@@ -4,7 +4,8 @@ Il gioco legge il **pacchetto** della mappa, formato **1**. Il contratto è in
 `docs/PACCHETTO.md`, `docs/CAMMINABILITA.md` e `docs/MATERIALI.md` della repo
 `fmichael98/rimini`, ramo `insieme`.
 
-**Ultima mappa provata: commit `014eade`, 30/12/2026.**
+**Ultima mappa provata: commit `a8d3454`, 31/12/2026.** Lo stesso commit è in
+`mappa-commit.txt`, che legge il flusso di Windows.
 
 ## Farsi il pacchetto
 
@@ -18,6 +19,21 @@ Se la toolchain fissata non si scarica: `rustup override set stable` in quella
 cartella. La prima volta dura qualche minuto. Il risultato, `rimini-mappa/`,
 pesa circa 390 MB: **non entra in questa repo** (è in `.gitignore`). Va messo
 nella radice della repo, accanto al programma, o indicato con `--map`.
+
+## Dentro lo zip del gioco
+
+La mappa può viaggiare nello stesso zip del gioco: il flusso `Windows` la
+prende da una *release* di questa repo, `mappa-<commit>`, dove il pacchetto è
+allegato (fuori da git) insieme alla sua impronta. Se quella release non c'è,
+lo zip esce senza mappa e chi gioca la mette accanto. Le sessioni cloud non
+possono creare release: la fa l'autore, così:
+
+```sh
+gh release create mappa-<commit> rimini-mappa.zip rimini-mappa.zip.sha256 \
+    --prerelease --title "Mappa <commit>" --notes "Pacchetto della mappa, ingresso della build."
+```
+
+e si scrive il commit in `mappa-commit.txt`.
 
 ## Regole
 
@@ -35,4 +51,4 @@ nella radice della repo, accanto al programma, o indicato con `--map`.
    legge la città intera, dice materie sconosciute, bersagli, luoghi dove non
    si può stare.
 2. Schermate di controllo (`docs/STRUMENTI.md`).
-3. Si aggiorna il commit scritto qui sopra.
+3. Si allega il pacchetto a una release (sopra) e si aggiorna il commit, qui e in `mappa-commit.txt`.

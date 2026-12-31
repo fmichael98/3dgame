@@ -7,8 +7,9 @@ use game_app::domain::math::lerp;
 use game_app::domain::units::Axis;
 use game_app::domain::weapon::Gun;
 
-use crate::config::ClientConfig;
+use crate::config::{Choices, ClientConfig};
 use crate::flow::{Asked, Paused, Screen, Session, Step};
+use crate::menu;
 use crate::night::Torch;
 
 /// Radians turned per pixel the mouse moves.
@@ -16,14 +17,9 @@ const MOUSE_TURN: f32 = 0.0019;
 /// What is left of it with the sights at the eye.
 const AIMED_TURN: f32 = 0.62;
 
-/// What is open over the game.
+/// Whether the numbers for who measures are shown.
 #[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub struct Panels {
-    /// Sources and licences, while the game waits.
-    pub credits: bool,
-    /// Frames per second and position.
-    pub numbers: bool,
-}
+pub struct Numbers(pub bool);
 
 /// See the [module docs](self).
 #[derive(Debug)]
@@ -31,49 +27,29 @@ pub struct InputPlugin;
 
 impl Plugin for InputPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Panels>()
+        app.init_resource::<Numbers>()
             .add_systems(OnEnter(Screen::Playing), hold_mouse)
+            .add_systems(OnExit(Screen::Playing), free_mouse)
             .add_systems(
                 Update,
                 (
-                    (menus, play)
-                        .chain()
-                        .run_if(|config: Res<ClientConfig>| config.capture.is_none()),
+                    play.run_if(|config: Res<ClientConfig>| config.capture.is_none()),
                     hold_mouse.run_if(resource_changed::<Paused>),
                 )
                     .chain()
                     .in_set(Step::Input)
+                    .after(menu::MenuSet)
                     .run_if(in_state(Screen::Playing)),
             )
+            .add_systems(Update, count.run_if(not(in_state(Screen::Loading))))
             .add_systems(Update, leave.run_if(in_state(Screen::Failed)));
     }
 }
 
-fn menus(
-    keys: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    window: Single<&Window, With<PrimaryWindow>>,
-    mut paused: ResMut<Paused>,
-    mut panels: ResMut<Panels>,
-    mut exit: MessageWriter<AppExit>,
-) {
-    let mut fresh = *panels;
+fn count(keys: Res<ButtonInput<KeyCode>>, mut numbers: ResMut<Numbers>) {
     if keys.just_pressed(KeyCode::F3) {
-        fresh.numbers = !fresh.numbers;
+        numbers.0 = !numbers.0;
     }
-    let escape = keys.just_pressed(KeyCode::Escape);
-    if paused.0 {
-        if escape || mouse.just_pressed(MouseButton::Left) {
-            (paused.0, fresh.credits) = (false, false);
-        } else if keys.just_pressed(KeyCode::KeyI) {
-            fresh.credits = !fresh.credits;
-        } else if keys.just_pressed(KeyCode::KeyQ) {
-            exit.write(AppExit::Success);
-        }
-    } else if escape || !window.focused {
-        paused.0 = true;
-    }
-    panels.set_if_neq(fresh);
 }
 
 fn play(
@@ -82,6 +58,7 @@ fn play(
     motion: Res<AccumulatedMouseMotion>,
     paused: Res<Paused>,
     session: Res<Session>,
+    choices: Res<Choices>,
     mut asked: ResMut<Asked>,
     mut torch: ResMut<Torch>,
 ) {
@@ -102,7 +79,7 @@ fn play(
     held.hands.trigger = mouse.pressed(MouseButton::Left);
     held.hands.aim = mouse.pressed(MouseButton::Right);
 
-    let slower = lerp(1.0, AIMED_TURN, session.0.arms().aim());
+    let slower = lerp(1.0, AIMED_TURN, session.0.arms().aim()) * choices.0.mouse.get();
     let pressed = &mut asked.pressed;
     pressed.moves.turn -= motion.delta.x * MOUSE_TURN * slower;
     pressed.moves.tilt -= motion.delta.y * MOUSE_TURN * slower;
@@ -136,6 +113,11 @@ fn hold_mouse(
         CursorGrabMode::None
     };
     cursor.visible = !hold;
+}
+
+fn free_mouse(mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>) {
+    cursor.grab_mode = CursorGrabMode::None;
+    cursor.visible = true;
 }
 
 fn leave(keys: Res<ButtonInput<KeyCode>>, mut exit: MessageWriter<AppExit>) {

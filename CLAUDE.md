@@ -1,6 +1,6 @@
 # 3dgame — istruzioni per chi ci lavora
 
-Un gioco (per ora un poligono FPS) dentro la mappa 3D di Rimini. Rust, nucleo
+Un gioco (FPS contro avversari guidati dal computer) dentro la mappa 3D di Rimini. Rust, nucleo
 puro e deterministico, Bevy 0.20 solo come adattatore. Prima di toccare il
 codice leggi `docs/ARCHITECTURE.md`; il lavoro da fare è in `docs/ROADMAP.md`,
 nell'ordine in cui è scritto.
@@ -34,7 +34,8 @@ con i tuoi occhi** (`docs/STRUMENTI.md`).
 6. **Ogni regola ha il suo test**, accanto al codice. Un difetto: prima il test
    che lo mostra.
 7. **La vista non decide**: solo `flow.rs` cambia la `Session`; il resto del
-   client legge stato ed eventi.
+   client legge stato ed eventi. Un avversario preme tasti come una persona
+   (`mind.rs`): non sposta corpi e non decide chi è colpito.
 8. **Una cosa, un posto**: parole per il giocatore in `client/src/text.rs`,
    numeri delle armi in `Gun::spec`, misure del corpo in `body.rs`, colori in
    `look.rs`.
@@ -74,6 +75,14 @@ con i tuoi occhi** (`docs/STRUMENTI.md`).
   misurare. Le posizioni compresse delle mesh non si vedono affatto.
 - **Una vetrina non è un buco**: i vetri riflettono il cielo, anche quello
   sotto l'orizzonte. Prima di segnalare un difetto della mappa, guarda in giù.
+- **Le condizioni di Bevy (`run_if`) si valutano tutte**, anche quando un'altra
+  è già falsa: una che legge una risorsa che può mancare la prende come
+  `Option<Res<…>>`, o il gioco si chiude.
+- **`emissive` non passa dall'esposizione**: 1 è bianco sullo schermo, di giorno
+  e di notte. La luce delle lampade invece sì: di notte i numeri sono mille
+  volte più piccoli che di giorno.
+- **I suoni nello spazio** sotto Bevy calano con il quadrato della distanza:
+  `Voice::carried` lo compensa. Senza, a venti metri non si sente niente.
 - **Il prato all'orizzonte** sono triangoli di chilometri: `game-map` li
   disegna ma non li dà ai colpi.
 

@@ -136,12 +136,14 @@ fn set_up(
     let silhouette = meshes.add(plate());
     let leg = meshes.add(Cuboid::new(0.035, TORSO.1 + 0.1, 0.02));
     let foot = meshes.add(Cuboid::new(0.5, 0.035, 0.32));
-    for (index, target) in session.0.range().targets().iter().enumerate() {
+    let targets = session.0.range().map_or(&[][..], |range| range.targets());
+    for (index, target) in targets.iter().enumerate() {
         let post = target.post;
         let look = Quat::from_rotation_y(post.yaw);
         commands
             .spawn((
                 Silhouette(index),
+                DespawnOnExit(Screen::Playing),
                 Transform::from_translation(to_world(post.at, post.base)).with_rotation(look),
                 Visibility::default(),
             ))
@@ -165,6 +167,7 @@ fn set_up(
             1.0
         };
         commands.spawn((
+            DespawnOnExit(Screen::Playing),
             Mesh3d(foot.clone()),
             MeshMaterial3d(iron.clone()),
             Transform::from_translation(to_world(post.at, post.base + 0.0175))
@@ -182,8 +185,11 @@ fn set_up(
 /// Targets swing on their hinge and go along their rail.
 fn swing(session: Res<Session>, mut targets: Query<(&Silhouette, &mut Transform)>) {
     let now = session.0.now();
+    let Some(range) = session.0.range() else {
+        return;
+    };
     for (Silhouette(index), mut transform) in &mut targets {
-        let Some(target) = session.0.range().targets().get(*index) else {
+        let Some(target) = range.targets().get(*index) else {
             continue;
         };
         let foot = target.post.foot(now);

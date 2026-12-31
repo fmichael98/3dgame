@@ -48,3 +48,11 @@ pub trait CitySource: Send {
     /// Reads it. Slow: `say` is told what is being done.
     fn load(&self, say: &mut dyn FnMut(Stage)) -> Result<City, SourceError>;
 }
+
+/// Keeps a few lines of text between a game and the next.
+pub trait Drawer: Send + Sync {
+    /// What was kept, if anything.
+    fn read(&self) -> Option<String>;
+    /// Keeps this instead.
+    fn write(&self, text: &str) -> Result<(), SourceError>;
+}

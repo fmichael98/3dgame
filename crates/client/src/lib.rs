@@ -8,13 +8,16 @@
 //!
 //! * [`loading`] — the title page, and the thread that prepares the city;
 //! * [`city`] — meshes, materials and trees handed to the renderer;
-//! * [`scene`] — camera, sky, sun;
+//! * [`menu`] — the pages one chooses from;
+//! * [`scene`] — the camera; [`night`] — sky, sun or moon, lamps: the hour;
 //! * [`input`] — keys and mouse;
 //! * [`gun`] — the gun in the hands; [`models`] — its shapes;
+//! * [`people`] — the others, walking, aiming and falling;
 //! * [`targets`] — the silhouettes of the range;
 //! * [`impact`] — marks, chips, dust, tracers and flashes;
 //! * [`sound`] — every sound, made here from numbers;
-//! * [`hud`] — what is written over the city; [`text`] — every word of it;
+//! * [`hud`] and [`board`] — what is written over the city, always and in a
+//!   match; [`text`] — every word of it;
 //! * [`look`] — fonts and colours;
 //! * [`capture`] — pictures taken without a person.
 
@@ -26,6 +29,7 @@
     reason = "the shape of Bevy systems"
 )]
 
+pub mod board;
 pub mod capture;
 pub mod city;
 pub mod config;
@@ -36,8 +40,10 @@ pub mod impact;
 pub mod input;
 pub mod loading;
 pub mod look;
+pub mod menu;
 pub mod models;
 pub mod night;
+pub mod people;
 pub mod scene;
 pub mod sound;
 pub mod targets;
@@ -46,14 +52,15 @@ pub mod text;
 use bevy::asset::AssetPlugin;
 use bevy::prelude::*;
 use bevy::render::RenderPlugin;
-use bevy::window::{MonitorSelection, PresentMode, WindowMode, WindowResolution};
-use game_app::ports::CitySource;
+use bevy::window::{MonitorSelection, WindowMode, WindowResolution};
+use game_app::ports::{CitySource, Drawer};
 
-pub use config::{Capture, ClientConfig, Quality, Viewpoint, WindowChoice};
+use config::Choices;
+pub use config::{Capture, ClientConfig, Viewpoint, WindowChoice};
 
-/// Opens the window, reads the city from `source` and starts the game.
-/// Returns when the window is closed.
-pub fn run(source: Box<dyn CitySource>, config: ClientConfig) -> AppExit {
+/// Opens the window, reads the city from `source` and starts the game; what
+/// the player chooses goes in `drawer`. Returns when the window is closed.
+pub fn run(source: Box<dyn CitySource>, drawer: Box<dyn Drawer>, config: ClientConfig) -> AppExit {
     let window = Window {
         title: text::TITLE.to_owned(),
         mode: match config.window {
@@ -64,12 +71,7 @@ pub fn run(source: Box<dyn CitySource>, config: ClientConfig) -> AppExit {
             WindowChoice::Windowed { width, height } => WindowResolution::new(width, height),
             WindowChoice::Fullscreen => WindowResolution::default(),
         },
-        // A shooter wants the freshest picture, not the smoothest.
-        present_mode: if config.vsync {
-            PresentMode::AutoVsync
-        } else {
-            PresentMode::AutoNoVsync
-        },
+        present_mode: menu::present_mode(config.settings.vsync),
         ..default()
     };
     App::new()
@@ -89,7 +91,9 @@ pub fn run(source: Box<dyn CitySource>, config: ClientConfig) -> AppExit {
                     ..default()
                 }),
         )
+        .insert_resource(Choices(config.settings.clone()))
         .insert_resource(config)
+        .insert_resource(menu::Kept(drawer))
         .insert_resource(loading::Loader::new(source))
         .add_systems(PreStartup, look::load_fonts)
         .add_plugins((
@@ -97,12 +101,14 @@ pub fn run(source: Box<dyn CitySource>, config: ClientConfig) -> AppExit {
             scene::ScenePlugin,
             night::NightPlugin,
             loading::LoadingPlugin,
+            menu::MenuPlugin,
             input::InputPlugin,
             gun::GunPlugin,
             targets::TargetsPlugin,
+            people::PeoplePlugin,
             impact::ImpactPlugin,
             sound::SoundPlugin,
-            hud::HudPlugin,
+            (hud::HudPlugin, board::BoardPlugin),
             capture::CapturePlugin,
         ))
         .run()
