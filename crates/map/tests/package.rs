@@ -11,6 +11,7 @@ use game_app::session::Session;
 use game_domain::body::{Body, Moves, RADIUS, TALL};
 use game_domain::matter::Matter;
 use game_domain::mind::Level;
+use game_domain::nav::Footpaths;
 use game_domain::rng::DetRng;
 use game_domain::skirmish::{Format, Rules, Skirmish};
 use game_domain::solid::Ray;
@@ -408,4 +409,64 @@ fn the_real_squares_are_arenas() {
         played += 1;
     }
     assert!(played >= 4);
+}
+
+/// The whole city as one arena: how long it takes to walk it all, and to
+/// find a way across a few streets.
+#[test]
+#[ignore = "needs the package of the map (GAME_MAP)"]
+fn the_whole_city_is_walked_once() {
+    let folder = std::env::var_os("GAME_MAP").expect("GAME_MAP says where the package is");
+    let world = Package(folder.into())
+        .read(&mut |_| ())
+        .expect("the city")
+        .world;
+    let middle = world.place("Piazza Cavour").expect("a place").at;
+    let started = std::time::Instant::now();
+    let paths = Arc::new(Footpaths::everywhere(&world, middle));
+    println!(
+        "{} spots in {:.1} s",
+        paths.spots().len(),
+        started.elapsed().as_secs_f32()
+    );
+    let mut rng = DetRng::new(4);
+    let (mut slowest, mut found) = (0.0_f32, 0);
+    for _ in 0..300 {
+        let from = paths.any(&mut rng).expect("a spot");
+        let off = Vec2::new(rng.between(-70.0, 70.0), rng.between(-70.0, 70.0));
+        let Some(to) = paths.near(paths.at(from) + off) else {
+            continue;
+        };
+        let started = std::time::Instant::now();
+        found += usize::from(paths.way(from, to).is_some());
+        slowest = slowest.max(started.elapsed().as_secs_f32());
+    }
+    println!("{found} ways, the slowest in {:.2} ms", slowest * 1000.0);
+
+    // A match in it: the others stay around who plays.
+    let rules = Rules::usual(Format::Everyone, Level::Normal);
+    let mut game = Skirmish::across(&world, Arc::clone(&paths), rules, 3);
+    let (mut events, mut slowest, mut far) = (Vec::new(), 0.0_f32, 0.0_f32);
+    let started = std::time::Instant::now();
+    for _ in 0..60 * 120 {
+        let step = std::time::Instant::now();
+        game.step(&world, &Moves::default(), Hands::default(), &mut events);
+        slowest = slowest.max(step.elapsed().as_secs_f32());
+        let me = game.fighters()[0].body().at();
+        let others = game.fighters().iter().skip(1).filter(|one| one.is_up());
+        let nearest = others
+            .map(|one| one.body().at().distance(me))
+            .fold(f32::MAX, f32::min);
+        if nearest < f32::MAX {
+            far = far.max(nearest);
+        }
+    }
+    let downs: Vec<_> = game.tallies().iter().map(|tally| tally.downs).collect();
+    println!(
+        "a match: {:.3} ms a step (slowest {:.1}), downs {downs:?}, the nearest never farther than {far:.0} m",
+        started.elapsed().as_secs_f32() / 7.2,
+        slowest * 1000.0
+    );
+    assert!(downs.iter().sum::<u32>() > 4 && far < 200.0);
+    assert!(paths.spots().len() > 200_000 && found > 100);
 }

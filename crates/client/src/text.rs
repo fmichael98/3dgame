@@ -6,7 +6,7 @@ use game_app::domain::range::{Phase, Score};
 use game_app::domain::skirmish::{Format, Rules};
 use game_app::domain::weapon::Gun;
 use game_app::ports::Stage;
-use game_app::settings::{Hour, Play, Quality};
+use game_app::settings::{EVERYWHERE, Hour, Play, Quality};
 
 /// The name of the game, for now.
 pub const TITLE: &str = "3DGAME";
@@ -101,6 +101,15 @@ const FIGHTERS: [&str; 12] = [
 /// The name of a fighter.
 pub fn fighter(who: Who) -> &'static str {
     FIGHTERS.get(who).copied().unwrap_or("Qualcuno")
+}
+
+/// A place as the menu calls it.
+pub fn place(name: &str) -> &str {
+    if name == EVERYWHERE {
+        "Tutta la città"
+    } else {
+        name
+    }
 }
 
 /// The name of what is played.

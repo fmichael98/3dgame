@@ -14,7 +14,7 @@ Se si chiude senza dire niente, aprilo da un terminale con `3dgame.exe --windowe
 - **A squadre**: Borgo contro Marina, cinque contro cinque; vince chi arriva a 50.
 - **Poligono**: bersagli, e una prova a tempo di un minuto.
 
-Ogni partita dura al massimo cinque minuti. Il luogo si sceglie dal menu: piazza Cavour, piazza Tre Martiri e gli altri posti con abbastanza spazio. Di notte, o di giorno.
+Ogni partita dura al massimo cinque minuti. Il luogo si sceglie dal menu: piazza Cavour, piazza Tre Martiri e gli altri posti con abbastanza spazio, oppure **Tutta la città**: si parte da un luogo a caso, senza confini, e gli avversari tornano sempre intorno a te. Di notte, o di giorno.
 
 ## Comandi
 

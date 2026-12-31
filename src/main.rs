@@ -15,6 +15,7 @@ use clap::{Parser, ValueEnum};
 use drawer::FileDrawer;
 use game_app::domain::mind::Level;
 use game_app::ports::Drawer;
+use game_app::settings::EVERYWHERE;
 use game_client::config::{Hour, Play, Quality, Script, Settings};
 use game_client::{Capture, ClientConfig, Viewpoint, WindowChoice};
 use game_map::Package;
@@ -42,7 +43,7 @@ struct Cli {
     /// Che cosa si gioca (senza: come l'ultima volta).
     #[arg(long, value_enum)]
     mode: Option<ModeArg>,
-    /// Il luogo, come si chiama nella mappa.
+    /// Il luogo, come si chiama nella mappa; «tutta» per tutta la città.
     #[arg(long)]
     place: Option<String>,
     /// Quanto sono bravi gli avversari.
@@ -217,7 +218,12 @@ fn settings(cli: &Cli, drawer: &FileDrawer) -> Settings {
         };
     }
     if let Some(place) = &cli.place {
-        chosen.place.clone_from(place);
+        // «tutta»: the whole city.
+        if place.eq_ignore_ascii_case("tutta") {
+            EVERYWHERE.clone_into(&mut chosen.place);
+        } else {
+            chosen.place.clone_from(place);
+        }
     }
     chosen.vsync |= cli.vsync;
     chosen.fullscreen &= !cli.windowed && cli.size.is_none();

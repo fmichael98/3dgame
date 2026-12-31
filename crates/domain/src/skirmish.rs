@@ -9,7 +9,9 @@ use thiserror::Error;
 use crate::body::{Moves, RADIUS, TALL};
 use crate::event::{Event, MatchEvent, PLAYER, Struck, Who};
 use crate::fighter::{Fighter, Zone};
-use crate::math::yaw_towards;
+use alloc::sync::Arc;
+
+use crate::math::{TAU, sin_cos, yaw_towards};
 use crate::mind::{self, Level, Mind, View};
 use crate::nav::{Footpaths, Spot};
 use crate::rng::DetRng;
@@ -47,11 +49,23 @@ pub enum Format {
     Sides,
 }
 
+/// Where a match is played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Field {
+    /// Around a place, [`ARENA`] metres from it.
+    #[default]
+    Square,
+    /// The whole city: the fight goes where the player goes.
+    City,
+}
+
 /// How a match is played.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rules {
     /// Who fights whom.
     pub format: Format,
+    /// Where.
+    pub field: Field,
     /// How many fighters, the player included: from 2 to [`MOST`].
     pub fighters: usize,
     /// How good the others are.
@@ -71,6 +85,7 @@ impl Rules {
         };
         Self {
             format,
+            field: Field::Square,
             fighters,
             level,
             goal,
@@ -120,7 +135,7 @@ pub fn has_room(world: &World, place: &Place) -> bool {
 #[derive(Debug, Clone)]
 pub struct Skirmish {
     rules: Rules,
-    paths: Footpaths,
+    paths: Arc<Footpaths>,
     middle: Vec2,
     fighters: Vec<Fighter>,
     /// One for each fighter but the player.
@@ -148,6 +163,35 @@ impl Skirmish {
         if paths.spots().len() < FEWEST_SPOTS {
             return Err(SkirmishError::TooNarrow(place.name.clone()));
         }
+        let rules = Rules {
+            field: Field::Square,
+            ..rules
+        };
+        Ok(Self::on(world, Arc::new(paths), middle, rules, seed))
+    }
+
+    /// A match in the whole city, on paths walked before
+    /// ([`Footpaths::everywhere`]): it begins at one of its places.
+    pub fn across(world: &World, paths: Arc<Footpaths>, rules: Rules, seed: u64) -> Self {
+        let mut rng = DetRng::new(seed ^ 0x5EED_C17A);
+        let reached: Vec<Vec2> = world
+            .places()
+            .iter()
+            .filter_map(|place| Some(paths.at(paths.near(place.at)?)))
+            .collect();
+        let middle = rng
+            .below(reached.len())
+            .and_then(|pick| reached.get(pick).copied())
+            .or_else(|| paths.any(&mut rng).map(|spot| paths.at(spot)))
+            .unwrap_or_default();
+        let rules = Rules {
+            field: Field::City,
+            ..rules
+        };
+        Self::on(world, paths, middle, rules, seed)
+    }
+
+    fn on(world: &World, paths: Arc<Footpaths>, middle: Vec2, rules: Rules, seed: u64) -> Self {
         let mut rng = DetRng::new(seed);
         let count = rules.fighters.clamp(2, MOST);
         let sides = (0..count)
@@ -187,7 +231,7 @@ impl Skirmish {
             rng,
         };
         game.line_up(world);
-        Ok(game)
+        game
     }
 
     /// The same match from the beginning.
@@ -267,6 +311,19 @@ impl Skirmish {
 
     // --- places ----------------------------------------------------------
 
+    /// A point to put somebody at: anywhere in a square; in the city, not
+    /// far from where things happen.
+    fn candidate(&mut self, around: Vec2) -> Option<Spot> {
+        match self.rules.field {
+            Field::Square => self.paths.any(&mut self.rng),
+            Field::City => {
+                let (sin, cos) = sin_cos(self.rng.between(0.0, TAU));
+                let far = self.rng.between(30.0, 120.0);
+                self.paths.near(around + Vec2::new(cos, sin) * far)
+            }
+        }
+    }
+
     /// Everybody at their first place, far from the others.
     fn line_up(&mut self, world: &World) {
         let mut taken: Vec<(Vec2, u8)> = Vec::new();
@@ -274,8 +331,8 @@ impl Skirmish {
             let side = self.side(who);
             let mut best: Option<(f32, Spot)> = None;
             for _ in 0..40 {
-                let Some(spot) = self.paths.any(&mut self.rng) else {
-                    break;
+                let Some(spot) = self.candidate(self.middle) else {
+                    continue;
                 };
                 let at = self.paths.at(spot);
                 let price: f32 = taken
@@ -304,9 +361,11 @@ impl Skirmish {
     /// Somebody comes back where no foe sees, near none.
     fn bring_back(&mut self, world: &World, who: Who) {
         let mut best: Option<(f32, Spot)> = None;
+        // In the city one comes back around the player, who is the match.
+        let around = self.fighters[PLAYER].body().at();
         for _ in 0..24 {
-            let Some(spot) = self.paths.any(&mut self.rng) else {
-                return;
+            let Some(spot) = self.candidate(around) else {
+                continue;
             };
             let at = self.paths.at(spot);
             let mut worth = 0.0_f32;
@@ -426,6 +485,7 @@ impl Skirmish {
                     sides: &self.sides,
                     me,
                     now: self.now,
+                    wide: self.rules.field == Field::City,
                 })
             };
             let gun = self.guns[me];
@@ -520,6 +580,7 @@ impl Skirmish {
                     sides: &self.sides,
                     me,
                     now: self.now,
+                    wide: self.rules.field == Field::City,
                 };
                 mind.hear(&view, at);
             }
@@ -530,7 +591,8 @@ impl Skirmish {
     /// The player comes back inside, or goes down.
     fn watch_the_edge(&mut self, events: &mut Vec<Event>) {
         let player = &self.fighters[PLAYER];
-        let out = player.body().at().distance(self.middle) > ARENA + 6.0;
+        let fenced = self.rules.field == Field::Square;
+        let out = fenced && player.body().at().distance(self.middle) > ARENA + 6.0;
         if !out || !player.is_up() {
             self.leave = PATIENCE;
         } else if let Some(left) = self.leave.less_one() {
@@ -610,6 +672,21 @@ mod tests {
         game.again(&world);
         assert!(matches!(game.phase(), Phase::Warmup(_)));
         assert_eq!(game.points(0), 0);
+    }
+
+    #[test]
+    fn in_the_city_the_match_is_around_the_player() {
+        let world = fixtures::world();
+        let paths = Arc::new(Footpaths::everywhere(&world, Vec2::ZERO));
+        let rules = Rules::usual(Format::Everyone, Level::Normal);
+        let mut game = Skirmish::across(&world, paths, rules, 6);
+        assert_eq!(game.rules().field, Field::City);
+        let events = play(&mut game, &world, 60);
+        assert!(downs(&events) >= 3, "{} in a minute", downs(&events));
+        // No edge to leave.
+        game.middle = Vec2::new(900.0, 0.0);
+        play(&mut game, &world, 12);
+        assert_eq!(game.leave(), None);
     }
 
     #[test]

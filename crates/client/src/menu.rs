@@ -4,6 +4,8 @@
 //! What is chosen lives in [`Choices`]; who depends on it follows by itself.
 //! When a page is left, the choices go in the drawer.
 
+use std::sync::Arc;
+
 use bevy::audio::{GlobalVolume, Volume};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -17,7 +19,7 @@ use game_app::session;
 use game_app::settings::{Hour, LEVELS, Play, Quality, next_of};
 
 use crate::config::{Choices, ClientConfig};
-use crate::flow::{self, Arenas, MapOrigin, Paused, Screen, Session, Step, Town};
+use crate::flow::{self, Arenas, CityPaths, MapOrigin, Paused, Screen, Session, Step, Town};
 use crate::look::{Fonts, palette, written};
 use crate::scene;
 use crate::text;
@@ -101,7 +103,7 @@ impl Item {
         let chosen = &choices.0;
         match self {
             Self::Play => text::play(chosen.play).to_owned(),
-            Self::Place => chosen.place.clone(),
+            Self::Place => text::place(&chosen.place).to_owned(),
             Self::Level => text::level(chosen.level).to_owned(),
             Self::Hour => text::hour(chosen.hour).to_owned(),
             Self::Mouse => format!("{:.1}", chosen.mouse.get()).replace('.', ","),
@@ -301,6 +303,7 @@ fn choose(
     pressed: Query<(Option<&Item>, Option<&Arrow>), Added<Pressed>>,
     arenas: Option<Res<Arenas>>,
     town: Option<Res<Town>>,
+    city: Option<Res<CityPaths>>,
     kept: Option<Res<Kept>>,
     config: Res<ClientConfig>,
     mut page: ResMut<Page>,
@@ -384,9 +387,11 @@ fn choose(
                     let Some(town) = town else { return };
                     *games += 1;
                     let seed = config.seed.wrapping_mul(1_000_003).wrapping_add(*games);
-                    let world = std::sync::Arc::clone(&town.0);
+                    let world = Arc::clone(&town.0);
                     let chosen_mode = choices.0.mode();
-                    match session::Session::begin(world, &choices.0.place, chosen_mode, seed) {
+                    let city = city.as_ref().map(|city| Arc::clone(&city.0));
+                    let place = &choices.0.place;
+                    match session::Session::begin_on(world, city, place, chosen_mode, seed) {
                         Ok(game) => {
                             turn_to(Page::None);
                             flow::begin(&mut commands, game);
@@ -626,7 +631,8 @@ fn drift(
     camera: Single<(&mut Transform, &mut Projection), With<scene::Camera>>,
 ) {
     let world = &town.0;
-    let Some(place) = world.place(&choices.0.place) else {
+    let chosen = world.place(&choices.0.place);
+    let Some(place) = chosen.or_else(|| world.places().first()) else {
         return;
     };
     let at = world.free_near(place.seen_from, RADIUS, TALL);

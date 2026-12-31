@@ -40,6 +40,9 @@ request piccola. Finito, si spunta qui nella stessa pull request.
 - [x] Avversari guidati dal computer (`mind`): vedono, sentono, si riparano, sbagliano come una mano che trema
 - [x] Personaggio 3D animato (`people`)
 - [x] Tutti contro tutti e a squadre, tre difficoltà, menu, tabellone
+- [x] Tutta la città come campo (`skirmish::Field::City`): i percorsi di tutta la mappa si camminano una volta al caricamento
+- [x] Balzo tenendo Spazio
+- [ ] In città una ricerca di percorso lunga costa fino a 5–10 ms: cercarla a pezzi, su più passi
 - [ ] **Regolare gli avversari** dopo le prove dell'autore: `Level::skill` e `Level::damage` in `mind.rs`
 - [ ] Granate; una seconda vita per l'arma (accessori)
 - [ ] Obiettivi: tenere una piazza, portare qualcosa

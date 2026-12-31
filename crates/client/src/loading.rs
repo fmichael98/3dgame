@@ -8,10 +8,11 @@ use bevy::prelude::*;
 use game_app::domain::world::World;
 use game_app::ports::{CitySource, Origin};
 use game_app::session;
+use game_app::settings::EVERYWHERE;
 
 use crate::city::{self, Prepared};
 use crate::config::ClientConfig;
-use crate::flow::{self, Arenas, MapOrigin, Screen, Town};
+use crate::flow::{self, Arenas, CityPaths, MapOrigin, Screen, Town};
 use crate::look::{Fonts, palette, written};
 use crate::text;
 
@@ -29,6 +30,8 @@ enum Note {
 struct Ready {
     town: Town,
     arenas: Arenas,
+    /// The paths of the whole city, if they were walked.
+    paths: Option<CityPaths>,
     /// A game to start at once.
     game: Option<session::Session>,
     prepared: Prepared,
@@ -92,21 +95,26 @@ fn prepare(
         .map_err(|e| e.to_string())?;
     say(text::LAYING);
     let world = Arc::new(city.world);
-    let arenas = Arenas(if config.straight_in {
-        Vec::new()
-    } else {
-        session::arenas(&world)
+    // The whole city is walked while the rest is prepared: it takes as long.
+    let (walked, arenas, game, prepared) = std::thread::scope(|scope| {
+        let walking = (!config.straight_in).then(|| scope.spawn(|| session::whole_city(&world)));
+        let mut arenas = if config.straight_in {
+            Vec::new()
+        } else {
+            session::arenas(&world)
+        };
+        arenas.push(EVERYWHERE.to_owned());
+        let game = config.straight_in.then(|| straight_in(config, &world));
+        say(text::DRESSING);
+        let prepared = city::prepare(city.scenery);
+        let walked = walking.and_then(|walking| walking.join().ok());
+        (walked, arenas, game, prepared)
     });
-    let game = if config.straight_in {
-        Some(straight_in(config, &world)?)
-    } else {
-        None
-    };
-    say(text::DRESSING);
-    let prepared = city::prepare(city.scenery);
+    let game = game.transpose()?;
     Ok(Note::Ready(Box::new(Ready {
         town: Town(world),
-        arenas,
+        arenas: Arenas(arenas),
+        paths: walked.map(CityPaths),
         game,
         prepared,
         origin: city.origin,
@@ -247,6 +255,7 @@ fn follow(
                 let Ready {
                     town,
                     arenas,
+                    paths,
                     game,
                     prepared,
                     origin,
@@ -268,6 +277,9 @@ fn follow(
                 );
                 commands.insert_resource(town);
                 commands.insert_resource(arenas);
+                if let Some(paths) = paths {
+                    commands.insert_resource(paths);
+                }
                 commands.insert_resource(MapOrigin(origin));
                 if let Some(game) = game {
                     flow::begin(&mut commands, game);

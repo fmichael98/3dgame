@@ -11,6 +11,7 @@ use std::sync::Arc;
 use bevy::prelude::*;
 use game_app::domain::fighter::Fighter;
 use game_app::domain::math::{lerp, wrap_angle};
+use game_app::domain::nav::Footpaths;
 use game_app::domain::units::TICK_RATE;
 use game_app::domain::world::World;
 use game_app::ports::Origin;
@@ -45,7 +46,11 @@ pub enum Step {
 #[derive(Resource, Debug, Clone)]
 pub struct Town(pub Arc<World>);
 
-/// The places with room for a match.
+/// The paths of the whole city, once somebody has walked them.
+#[derive(Resource, Debug, Clone)]
+pub struct CityPaths(pub Arc<Footpaths>);
+
+/// The places with room for a match, and the one that is all of them.
 #[derive(Resource, Debug, Clone)]
 pub struct Arenas(pub Vec<String>);
 

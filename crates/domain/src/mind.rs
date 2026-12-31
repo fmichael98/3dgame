@@ -122,6 +122,8 @@ pub struct View<'a> {
     pub me: Who,
     /// Steps since the beginning.
     pub now: u64,
+    /// The paths are a whole city: one goes about near by, not anywhere.
+    pub wide: bool,
 }
 
 impl View<'_> {
@@ -485,8 +487,16 @@ impl Mind {
             .map(|who| view.fighters[*who].body().at());
         let mut best: Option<(f32, Spot)> = None;
         for _ in 0..8 {
-            let Some(spot) = view.paths.any(&mut self.rng) else {
-                return;
+            let spot = if view.wide {
+                let off = Vec2::new(self.rng.between(-70.0, 70.0), self.rng.between(-70.0, 70.0));
+                // Towards who one looks for, if they are far.
+                let pull = towards.map_or(Vec2::ZERO, |foe| (foe - at).clamp_length_max(60.0));
+                view.paths.near(at + pull + off)
+            } else {
+                view.paths.any(&mut self.rng)
+            };
+            let Some(spot) = spot else {
+                continue;
             };
             let there = view.paths.at(spot);
             // Not next door, and not the other end of the city.

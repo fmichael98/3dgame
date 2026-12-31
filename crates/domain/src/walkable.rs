@@ -302,6 +302,13 @@ impl FreePlaces {
         inside.then(|| place.y as usize * self.columns + place.x as usize)
     }
 
+    /// The corners of what the map covers: south-west and north-east.
+    pub fn bounds(&self) -> (Vec2, Vec2) {
+        let rows = self.cells.len() / self.columns.max(1);
+        let size = Vec2::new(self.columns as f32, rows as f32) * self.side;
+        (self.origin, self.origin + size)
+    }
+
     /// Whether the square around a point is free.
     pub fn holds(&self, at: Vec2) -> bool {
         self.index_at(at)
