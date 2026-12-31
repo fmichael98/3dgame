@@ -31,3 +31,26 @@ jobs:
           shared-key: core
       - name: cargo xtask check --core
         run: cargo xtask check --core
+
+  client:
+    name: Client Bevy — lint e test
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Librerie di sistema per Bevy
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      - name: Toolchain (da rust-toolchain.toml)
+        run: rustup toolchain install
+      - name: Profilo di build veloce
+        run: cat .github/ci-cargo-config.toml >> "$HOME/.cargo/config.toml"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: client
+      - name: Lint
+        run: cargo clippy -p game-client -p game --all-targets -- -D warnings
+      - name: Test
+        run: cargo test -p game-client -p game

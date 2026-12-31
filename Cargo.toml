@@ -1,6 +1,7 @@
 # 3dgame — workspace.
 #
-# Everything lives in `crates/*`; the dependency direction between crates is enforced by
+# The root package is the game executable (composition root). Everything else
+# lives in `crates/*`; the dependency direction between crates is enforced by
 # `cargo xtask arch` (see docs/ARCHITECTURE.md).
 
 [workspace]
@@ -18,6 +19,8 @@ repository = "https://github.com/fmichael98/3dgame"
 # --- internal crates -------------------------------------------------------
 game-domain = { path = "crates/domain" }
 game-app = { path = "crates/app" }
+game-map = { path = "crates/map" }
+game-client = { path = "crates/client" }
 
 # --- pure-logic dependencies (allowed in the hexagon core) -----------------
 # Same glam release Bevy 0.20 uses, so vectors cross the boundary for free.
@@ -29,9 +32,18 @@ thiserror = "2"
 # --- adapter dependencies --------------------------------------------------
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+clap = { version = "4", features = ["derive"] }
 # The reader of glTF: only the parsing, the pictures are decoded by us.
 gltf = { version = "1.4", default-features = false, features = ["utils", "names", "extras"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+bevy = { version = "0.20.1", default-features = false, features = [
+    "3d",
+    "ui",
+    "audio",
+    "wav",
+    "bevy_post_process",
+    "bevy_anti_alias",
+] }
 
 # --- test-only -------------------------------------------------------------
 proptest = "1"
@@ -64,6 +76,26 @@ many_single_char_names = "allow"
 float_cmp = "allow"
 # The error types say what can go wrong; a section repeating it adds nothing.
 missing_errors_doc = "allow"
+
+# ---------------------------------------------------------------------------
+# The game executable
+# ---------------------------------------------------------------------------
+[package]
+name = "game"
+description = "3dgame — il gioco dentro la mappa di Rimini (eseguibile)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+game-map.workspace = true
+game-client.workspace = true
+clap.workspace = true
+
+[lints]
+workspace = true
 
 # ---------------------------------------------------------------------------
 # Profiles

@@ -34,6 +34,8 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "thiserror",
         ],
     ),
+    ("game-client", &["game-domain", "game-app", "bevy"]),
+    ("game", &["game-map", "game-client", "clap"]),
     ("xtask", &["serde_json"]),
 ];
 
@@ -41,7 +43,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
 const ALLOWED_IN_TESTS: &[&str] = &["proptest", "game-domain"];
 
 /// The crates that pull in Bevy (slow to build); skipped by `check --core`.
-const ENGINE_CRATES: &[&str] = &[];
+const ENGINE_CRATES: &[&str] = &["game-client", "game"];
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
