@@ -10,6 +10,7 @@ use game_app::domain::skirmish::{Format, Phase, Skirmish};
 use game_app::session::Event;
 
 use crate::flow::{Happened, Paused, Screen, Seen, Session, Step};
+use crate::hud::Overlay;
 use crate::look::{Fonts, palette, written};
 use crate::people::Person;
 use crate::scene;
@@ -39,9 +40,18 @@ enum Line {
     Word,
     Big,
     Small,
-    Told(usize),
+    Told(usize, Part),
+    Life,
     TableTitle,
     Row(usize, Column),
+}
+
+/// Of a line of the chronicle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Part {
+    By,
+    How,
+    Who,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +61,13 @@ enum Column {
     Downs,
     Falls,
 }
+
+/// A panel of the chronicle.
+#[derive(Component, Debug)]
+struct Slip(usize);
+/// How near a side is to the goal: 0 the player's.
+#[derive(Component, Debug)]
+struct Goal(usize);
 
 /// The bar of the health, and the red at the edges of the picture.
 #[derive(Component, Debug)]
@@ -66,14 +83,11 @@ struct Table;
 /// The name over the head of a mate.
 #[derive(Component, Debug)]
 struct Tag(Who);
-/// Everything of this module.
-#[derive(Component, Debug)]
-struct Whole;
 
 /// What is remembered to be written.
 #[derive(Resource, Debug, Default)]
 struct Chronicle {
-    told: Vec<(String, Color, f32)>,
+    told: Vec<Told>,
     word: (String, f32),
     /// Where shots came from, on the plan, and for how long it is shown.
     signs: Vec<(Who, f32)>,
@@ -81,6 +95,15 @@ struct Chronicle {
     by: Option<Who>,
     /// How red the edges are.
     red: f32,
+}
+
+/// A line of the chronicle.
+#[derive(Debug)]
+struct Told {
+    by: Who,
+    who: Who,
+    how: String,
+    left: f32,
 }
 
 /// See the [module docs](self).
@@ -93,7 +116,7 @@ impl Plugin for BoardPlugin {
             .add_systems(OnEnter(Screen::Playing), spawn)
             .add_systems(
                 Update,
-                (remember, write, feel, signs, table, tags)
+                (remember, write, tell, measure, feel, signs, table, tags)
                     .chain()
                     .in_set(Step::View)
                     .after(scene::look)
@@ -143,7 +166,7 @@ fn spawn(
     };
     commands
         .spawn((
-            Whole,
+            Overlay,
             DespawnOnExit(Screen::Playing),
             Node {
                 position_type: PositionType::Absolute,
@@ -167,34 +190,19 @@ fn spawn(
             points_and_clock(screen, &fonts);
             // The word under the cross.
             screen.spawn((
-                across(percent(60), auto()),
-                children![(written(bold, 25.0, palette::CHALK, ""), Line::Word)],
+                across(percent(66), auto()),
+                children![(written(bold, 30.0, palette::CHALK, ""), Line::Word)],
             ));
             // What fills the screen: the countdown, who shot, who won.
             screen.spawn((
                 across(percent(25), auto()),
                 children![
-                    (written(bold, 74.0, palette::CHALK, ""), Line::Big),
+                    (written(&fonts.title, 104.0, palette::CHALK, ""), Line::Big),
                     (written(body, 25.0, palette::CHALK, ""), Line::Small),
                 ],
             ));
-            // The chronicle.
-            screen
-                .spawn(Node {
-                    position_type: PositionType::Absolute,
-                    top: px(92),
-                    right: px(44),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::End,
-                    row_gap: px(4),
-                    ..default()
-                })
-                .with_children(|column| {
-                    for at in 0..TOLD {
-                        column.spawn((written(body, 19.0, palette::DUST, ""), Line::Told(at)));
-                    }
-                });
-            health_bar(screen);
+            lay_the_chronicle(screen, &fonts);
+            health_bar(screen, &fonts);
             lay_the_signs(screen);
             for who in 1..game.fighters().len() {
                 if game.are_mates(PLAYER, who) {
@@ -213,58 +221,186 @@ fn spawn(
         });
 }
 
+/// One side of the points: whose they are, how many, and how near the goal.
+fn points(row: &mut ChildSpawnerCommands<'_>, fonts: &Fonts, at: usize) {
+    let (name, points, colour) = if at == 0 {
+        (Line::MineName, Line::Mine, palette::MATE)
+    } else {
+        (Line::TheirsName, Line::Theirs, palette::FOE)
+    };
+    // The numbers are next to the clock.
+    let direction = if at == 0 {
+        FlexDirection::Row
+    } else {
+        FlexDirection::RowReverse
+    };
+    let round = px(10);
+    row.spawn((
+        Node {
+            width: px(236),
+            height: px(58),
+            flex_direction: FlexDirection::Column,
+            border_radius: if at == 0 {
+                BorderRadius::left(round)
+            } else {
+                BorderRadius::right(round)
+            },
+            overflow: Overflow::clip(),
+            ..default()
+        },
+        BackgroundColor(palette::SHADE),
+    ))
+    .with_children(|side| {
+        side.spawn((
+            Node {
+                flex_grow: 1.0,
+                flex_direction: direction,
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::SpaceBetween,
+                padding: UiRect::axes(px(16), px(0)),
+                ..default()
+            },
+            children![
+                (written(&fonts.bold, 22.0, palette::DUST, ""), name),
+                (written(&fonts.bold, 42.0, colour, ""), points),
+            ],
+        ));
+        side.spawn((
+            Node {
+                width: percent(100),
+                height: px(5),
+                flex_direction: direction,
+                ..default()
+            },
+            BackgroundColor(palette::LINE),
+            children![(
+                Goal(at),
+                Node {
+                    width: percent(0),
+                    height: percent(100),
+                    ..default()
+                },
+                BackgroundColor(colour),
+            )],
+        ));
+    });
+}
+
 fn points_and_clock(screen: &mut ChildSpawnerCommands<'_>, fonts: &Fonts) {
-    let (bold, body) = (&fonts.bold, &fonts.body);
-    screen.spawn(across(px(26), auto())).with_children(|top| {
+    screen.spawn(across(px(28), auto())).with_children(|top| {
         top.spawn(Node {
             align_items: AlignItems::Center,
-            column_gap: px(30),
+            column_gap: px(3),
             ..default()
         })
         .with_children(|row| {
-            let side = |name: Line, points: Line, colour: Color| {
-                (
-                    Node {
-                        width: px(230),
-                        flex_direction: FlexDirection::Column,
-                        align_items: AlignItems::Center,
-                        ..default()
-                    },
-                    children![
-                        (written(bold, 44.0, colour, ""), points),
-                        (written(body, 17.0, palette::DUST, ""), name),
-                    ],
-                )
-            };
-            row.spawn(side(Line::MineName, Line::Mine, palette::MATE));
-            row.spawn((written(bold, 34.0, palette::CHALK, ""), Line::Clock));
-            row.spawn(side(Line::TheirsName, Line::Theirs, palette::FOE));
+            points(row, fonts, 0);
+            row.spawn((
+                Node {
+                    width: px(112),
+                    height: px(58),
+                    align_items: AlignItems::Center,
+                    justify_content: JustifyContent::Center,
+                    ..default()
+                },
+                BackgroundColor(palette::DARK),
+                children![(written(&fonts.bold, 36.0, palette::CHALK, ""), Line::Clock)],
+            ));
+            points(row, fonts, 1);
         });
     });
 }
 
-fn health_bar(screen: &mut ChildSpawnerCommands<'_>) {
+fn lay_the_chronicle(screen: &mut ChildSpawnerCommands<'_>, fonts: &Fonts) {
+    screen
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            top: px(34),
+            right: px(44),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::End,
+            row_gap: px(5),
+            ..default()
+        })
+        .with_children(|column| {
+            for at in 0..TOLD {
+                let line = |part: Part, size: f32| {
+                    let font = if part == Part::How {
+                        &fonts.body
+                    } else {
+                        &fonts.bold
+                    };
+                    (written(font, size, palette::DUST, ""), Line::Told(at, part))
+                };
+                column.spawn((
+                    Slip(at),
+                    Node {
+                        display: Display::None,
+                        align_items: AlignItems::Center,
+                        column_gap: px(12),
+                        padding: UiRect::axes(px(12), px(3)),
+                        border: UiRect::right(px(3)),
+                        ..default()
+                    },
+                    BackgroundColor(palette::SHADE),
+                    BorderColor::all(Color::NONE),
+                    children![
+                        line(Part::By, 21.0),
+                        line(Part::How, 14.0),
+                        line(Part::Who, 21.0),
+                    ],
+                ));
+            }
+        });
+}
+
+fn health_bar(screen: &mut ChildSpawnerCommands<'_>, fonts: &Fonts) {
     screen
         .spawn((
             Node {
                 position_type: PositionType::Absolute,
-                left: px(48),
-                bottom: px(50),
-                width: px(300),
-                height: px(10),
+                left: px(44),
+                bottom: px(40),
+                padding: UiRect::axes(px(18), px(8)),
+                align_items: AlignItems::Center,
+                column_gap: px(16),
+                border: UiRect::left(px(4)),
+                border_radius: BorderRadius::right(px(10)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.45)),
+            BackgroundColor(palette::SHADE),
+            BorderColor::all(palette::CHALK),
         ))
-        .with_child((
-            Health,
-            Node {
-                width: percent(100),
-                height: percent(100),
-                ..default()
-            },
-            BackgroundColor(palette::CHALK),
-        ));
+        .with_children(|panel| {
+            panel.spawn((
+                written(&fonts.bold, 44.0, palette::CHALK, ""),
+                Line::Life,
+                Node {
+                    width: px(58),
+                    ..default()
+                },
+            ));
+            panel
+                .spawn((
+                    Node {
+                        width: px(250),
+                        height: px(12),
+                        border_radius: BorderRadius::all(px(6)),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                    BackgroundColor(palette::LINE),
+                ))
+                .with_child((
+                    Health,
+                    Node {
+                        width: percent(100),
+                        height: percent(100),
+                        ..default()
+                    },
+                    BackgroundColor(palette::CHALK),
+                ));
+        });
 }
 
 /// Hidden until a shot comes.
@@ -305,20 +441,38 @@ fn lay_the_table(screen: &mut ChildSpawnerCommands<'_>, fonts: &Fonts, rows: usi
                 margin: UiRect::left(px(-360)),
                 padding: UiRect::axes(px(34), px(22)),
                 flex_direction: FlexDirection::Column,
-                row_gap: px(5),
+                row_gap: px(3),
+                border: UiRect::top(px(4)),
+                border_radius: BorderRadius::bottom(px(12)),
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.02, 0.025, 0.035, 0.84)),
+            BackgroundColor(palette::DARK),
+            BorderColor::all(palette::AMBER),
             Visibility::Hidden,
         ))
         .with_children(|table| {
-            table.spawn((written(bold, 19.0, palette::AMBER, ""), Line::TableTitle));
+            table.spawn((
+                written(bold, 22.0, palette::AMBER, ""),
+                Line::TableTitle,
+                Node {
+                    margin: UiRect::bottom(px(8)),
+                    ..default()
+                },
+            ));
             for at in 0..rows.min(ROWS) {
                 table
-                    .spawn(Node {
-                        width: percent(100),
-                        ..default()
-                    })
+                    .spawn((
+                        Node {
+                            width: percent(100),
+                            padding: UiRect::axes(px(10), px(3)),
+                            ..default()
+                        },
+                        BackgroundColor(if at % 2 == 0 {
+                            palette::LINE.with_alpha(0.05)
+                        } else {
+                            Color::NONE
+                        }),
+                    ))
                     .with_children(|row| {
                         for (column, wide) in [
                             (Column::Place, 60),
@@ -326,8 +480,9 @@ fn lay_the_table(screen: &mut ChildSpawnerCommands<'_>, fonts: &Fonts, rows: usi
                             (Column::Downs, 130),
                             (Column::Falls, 100),
                         ] {
+                            let font = if column == Column::Name { bold } else { body };
                             row.spawn((
-                                written(body, 21.0, palette::CHALK, ""),
+                                written(font, 21.0, palette::CHALK, ""),
                                 Line::Row(at, column),
                                 Node {
                                     width: px(wide),
@@ -362,9 +517,9 @@ fn remember(
         return;
     };
     let seconds = if paused.0 { 0.0 } else { time.delta_secs() };
-    chronicle.told.retain_mut(|(.., left)| {
-        *left -= seconds;
-        *left > 0.0
+    chronicle.told.retain_mut(|told| {
+        told.left -= seconds;
+        told.left > 0.0
     });
     chronicle.signs.retain_mut(|(_, left)| {
         *left -= seconds;
@@ -383,13 +538,13 @@ fn remember(
                 chronicle.signs.truncate(SIGNS);
             }
             MatchEvent::Down { who, by, gun, zone } => {
-                let line = text::told(who, by, gun, zone == Zone::Head);
-                let colour = if who == PLAYER || by == PLAYER {
-                    palette::CHALK
+                let how = if who == by {
+                    text::OUTSIDE.to_owned()
                 } else {
-                    palette::DUST
+                    text::how(gun, zone == Zone::Head)
                 };
-                chronicle.told.insert(0, (line, colour, TOLD_FOR));
+                let left = TOLD_FOR;
+                chronicle.told.insert(0, Told { by, who, how, left });
                 chronicle.told.truncate(TOLD);
                 if who == PLAYER {
                     chronicle.by = Some(by);
@@ -417,12 +572,7 @@ fn write(
     let sides = game.rules().format == Format::Sides;
     let order = game.standings();
     let rival = order.iter().copied().find(|who| *who != PLAYER);
-    let (mine, theirs) = if sides {
-        (game.points(0), game.points(1))
-    } else {
-        let downs = |who: Who| game.tallies()[who].downs;
-        (downs(PLAYER), rival.map_or(0, downs))
-    };
+    let (mine, theirs) = both(game);
     let (big, small, tint) = headline(game, &chronicle);
     for (line, mut words, mut colour) in &mut lines {
         let (fresh, tint) = match *line {
@@ -464,13 +614,24 @@ fn write(
             }
             Line::Big => (big.clone(), tint),
             Line::Small => (small.clone(), palette::CHALK),
-            Line::Told(at) => chronicle.told.get(at).map_or_else(
+            Line::Told(at, part) => chronicle.told.get(at).map_or_else(
                 || (String::new(), palette::DUST),
-                |(line, colour, left)| {
-                    let seen = left.min(1.0) * colour.alpha();
-                    (line.clone(), colour.with_alpha(seen))
+                |told| {
+                    let (words, colour) = match part {
+                        Part::By if told.by == told.who => ("", palette::DUST),
+                        Part::By => (text::fighter(told.by), colour_of(game, told.by)),
+                        Part::How => (told.how.as_str(), palette::DUST),
+                        Part::Who => (text::fighter(told.who), colour_of(game, told.who)),
+                    };
+                    (words.to_owned(), colour.with_alpha(told.left.min(1.0)))
                 },
             ),
+            Line::Life => {
+                let health = session.0.player().health().ceil();
+                let low = health < HEALTH * 0.4;
+                let tint = if low { palette::RED } else { palette::CHALK };
+                (format!("{health:.0}"), tint)
+            }
             Line::TableTitle => (text::table_title(game.rules()), palette::AMBER),
             Line::Row(at, column) => {
                 let who = order.get(at).copied().unwrap_or(PLAYER);
@@ -489,6 +650,59 @@ fn write(
         }
         colour.set_if_neq(TextColor(tint));
     }
+}
+
+/// A panel for every line there is, marked when it is about the player.
+fn tell(
+    chronicle: Res<Chronicle>,
+    mut slips: Query<(&Slip, &mut Node, &mut BackgroundColor, &mut BorderColor)>,
+) {
+    for (Slip(at), mut node, mut ground, mut edge) in &mut slips {
+        let told = chronicle.told.get(*at);
+        let display = if told.is_some() {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+        let Some(told) = told else { continue };
+        let seen = told.left.min(1.0);
+        let shade = palette::SHADE;
+        ground.0 = shade.with_alpha(shade.alpha() * seen);
+        *edge = BorderColor::all(if told.by == PLAYER || told.who == PLAYER {
+            palette::AMBER.with_alpha(seen)
+        } else {
+            Color::NONE
+        });
+    }
+}
+
+/// How near the goal the two sides are.
+fn measure(session: Res<Session>, mut bars: Query<(&Goal, &mut Node)>) {
+    let Some(game) = session.0.skirmish() else {
+        return;
+    };
+    let goal = game.rules().goal.max(1) as f32;
+    let (mine, theirs) = both(game);
+    for (Goal(at), mut node) in &mut bars {
+        let points = if *at == 0 { mine } else { theirs };
+        let width = percent((points as f32 / goal * 100.0).min(100.0));
+        if node.width != width {
+            node.width = width;
+        }
+    }
+}
+
+/// The points of the player's side and of the others, or of the best of them.
+fn both(game: &Skirmish) -> (u32, u32) {
+    if game.rules().format == Format::Sides {
+        return (game.points(0), game.points(1));
+    }
+    let downs = |who: Who| game.tallies()[who].downs;
+    let rival = game.standings().into_iter().find(|who| *who != PLAYER);
+    (downs(PLAYER), rival.map_or(0, downs))
 }
 
 /// The largest words, those under them, and their colour.

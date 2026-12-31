@@ -30,6 +30,7 @@ Ogni partita dura al massimo cinque minuti. Il luogo si sceglie dal menu: piazza
 | R | ricaricare |
 | 1, 2, Q | cambiare arma |
 | F | torcia |
+| M | la mappa grande, finché si tiene |
 | Tab | classifica |
 | E | dopo una partita: rivincita; al poligono: prova a tempo |
 | T | al poligono: tornare al posto di tiro |
@@ -42,9 +43,13 @@ Le impostazioni (mouse, campo visivo, volume, grafica) restano salvate in `%APPD
 
 `--quality low|medium|high`, `--windowed`, `--size 1920x1080`, `--vsync`, `--map CARTELLA`, `--now` (salta il menu), `--mode tutti|squadre|poligono`, `--place "Piazza Tre Martiri"`, `--level facili|normali|difficili`, `--hour notte|giorno`, `--seed N`.
 
+## La minimappa
+
+In alto a sinistra, girata come si guarda. L'arancione sei tu; azzurri i compagni; rossi gli avversari, per due secondi dopo che hanno sparato.
+
 ## Che cosa ci serve sapere
 
 - I numeri di **F3** in piazza Cavour e in piazza Tre Martiri, con la grafica alta e con la media.
-- Se gli avversari sono troppo bravi o troppo scarsi.
+- Se gli avversari sono troppo bravi o troppo scarsi: uno solo «facile» mette circa 15 secondi ad abbattere chi sta fermo allo scoperto, uno «normale» 5, uno «difficile» 2.
 - Se gli spari e i passi suonano bene: qui nessuno li ha ancora ascoltati.
 - Dove ci si incastra, o dove si incastra un avversario: F3 dà est e nord, bastano quelli.

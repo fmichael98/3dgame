@@ -5,6 +5,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use bevy::prelude::*;
+use game_app::chart::Chart;
 use game_app::domain::world::World;
 use game_app::ports::{CitySource, Origin};
 use game_app::session;
@@ -14,6 +15,7 @@ use crate::city::{self, Prepared};
 use crate::config::ClientConfig;
 use crate::flow::{self, Arenas, CityPaths, MapOrigin, Screen, Town};
 use crate::look::{Fonts, palette, written};
+use crate::minimap::{self, Sheet};
 use crate::text;
 
 /// What the working thread tells the window.
@@ -34,6 +36,7 @@ struct Ready {
     paths: Option<CityPaths>,
     /// A game to start at once.
     game: Option<session::Session>,
+    chart: Chart,
     prepared: Prepared,
     origin: Origin,
 }
@@ -96,7 +99,8 @@ fn prepare(
     say(text::LAYING);
     let world = Arc::new(city.world);
     // The whole city is walked while the rest is prepared: it takes as long.
-    let (walked, arenas, game, prepared) = std::thread::scope(|scope| {
+    let (walked, arenas, game, chart, prepared) = std::thread::scope(|scope| {
+        let drawing = scope.spawn(|| Chart::of(&world, minimap::SQUARE));
         let walking = (!config.straight_in).then(|| scope.spawn(|| session::whole_city(&world)));
         let mut arenas = if config.straight_in {
             Vec::new()
@@ -108,14 +112,16 @@ fn prepare(
         say(text::DRESSING);
         let prepared = city::prepare(city.scenery);
         let walked = walking.and_then(|walking| walking.join().ok());
-        (walked, arenas, game, prepared)
+        (walked, arenas, game, drawing.join(), prepared)
     });
     let game = game.transpose()?;
+    let chart = chart.map_err(|_| text::NO_CHART.to_owned())?;
     Ok(Note::Ready(Box::new(Ready {
         town: Town(world),
         arenas: Arenas(arenas),
         paths: walked.map(CityPaths),
         game,
+        chart,
         prepared,
         origin: city.origin,
     })))
@@ -193,8 +199,8 @@ fn title_page(mut commands: Commands, fonts: Res<Fonts>) {
         page(),
         DespawnOnExit(Screen::Loading),
         children![
-            written(&fonts.bold, 96.0, palette::CHALK, text::TITLE),
-            written(&fonts.body, 30.0, palette::AMBER, text::SUBTITLE),
+            written(&fonts.title, 136.0, palette::CHALK, text::TITLE),
+            written(&fonts.bold, 32.0, palette::AMBER, text::SUBTITLE),
             Node {
                 height: px(70),
                 ..default()
@@ -257,6 +263,7 @@ fn follow(
                     arenas,
                     paths,
                     game,
+                    chart,
                     prepared,
                     origin,
                 } = *ready;
@@ -275,6 +282,7 @@ fn follow(
                     &mut images,
                     &mut materials,
                 );
+                commands.insert_resource(Sheet::of(&chart, &mut images));
                 commands.insert_resource(town);
                 commands.insert_resource(arenas);
                 if let Some(paths) = paths {

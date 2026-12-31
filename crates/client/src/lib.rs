@@ -41,6 +41,7 @@ pub mod input;
 pub mod loading;
 pub mod look;
 pub mod menu;
+pub mod minimap;
 pub mod models;
 pub mod night;
 pub mod people;
@@ -102,7 +103,11 @@ pub fn run(source: Box<dyn CitySource>, drawer: Box<dyn Drawer>, config: ClientC
             scene::ScenePlugin,
             night::NightPlugin,
             loading::LoadingPlugin,
-            (menu::MenuPlugin, spyglass::SpyglassPlugin),
+            (
+                menu::MenuPlugin,
+                spyglass::SpyglassPlugin,
+                minimap::MinimapPlugin,
+            ),
             input::InputPlugin,
             gun::GunPlugin,
             targets::TargetsPlugin,

@@ -3,7 +3,7 @@
 //! time is over. The first fighter is the person who plays; the others have
 //! a [`Mind`].
 
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 use thiserror::Error;
 
 use crate::body::{Moves, RADIUS, TALL};
@@ -11,7 +11,7 @@ use crate::event::{Event, MatchEvent, PLAYER, Struck, Who};
 use crate::fighter::{Fighter, Zone};
 use alloc::sync::Arc;
 
-use crate::math::{TAU, sin_cos, yaw_towards};
+use crate::math::{TAU, facing, sin_cos, to_world, yaw_towards};
 use crate::mind::{self, Level, Mind, View};
 use crate::nav::{Footpaths, Spot};
 use crate::rng::DetRng;
@@ -36,6 +36,9 @@ const HEARD_WITHIN: f32 = 60.0;
 const FEWEST_SPOTS: usize = 400;
 /// With this many the match is a good one.
 const ROOMY: usize = 2_500;
+/// How far one looks before choosing where to look, in metres.
+const OUTLOOK: f32 = 45.0;
+
 /// The most fighters in a match.
 pub const MOST: usize = 12;
 
@@ -396,9 +399,29 @@ impl Skirmish {
         }
     }
 
+    /// Where one looks on arriving: where there is most to see, and rather
+    /// towards the middle than away from it. Never at a door.
+    fn outlook(&self, world: &World, at: Vec2) -> f32 {
+        let towards = yaw_towards(self.middle - at);
+        let ground = world.walkable().top_support(at).height();
+        let eye = to_world(at, ground + 1.6);
+        let worth = |yaw: f32| {
+            let ahead = facing(yaw);
+            let open = Ray::new(eye, Vec3::new(ahead.x, 0.0, -ahead.y))
+                .and_then(|ray| world.solid().first_hit(&ray, OUTLOOK))
+                .map_or(OUTLOOK, |hit| hit.distance);
+            open + 12.0 * ahead.dot(facing(towards))
+        };
+        (0..16)
+            .map(|turn| towards + turn as f32 * TAU / 16.0)
+            .map(|yaw| (worth(yaw), yaw))
+            .reduce(|best, one| if one.0 > best.0 { one } else { best })
+            .map_or(towards, |(_, yaw)| yaw)
+    }
+
     fn put(&mut self, world: &World, who: Who, spot: Spot) {
         let at = self.paths.at(spot);
-        let yaw = yaw_towards(self.middle - at);
+        let yaw = self.outlook(world, at);
         if let Some(fighter) = self.fighters.get_mut(who) {
             fighter.come_back(world, at, yaw);
         }
@@ -687,6 +710,17 @@ mod tests {
         game.middle = Vec2::new(900.0, 0.0);
         play(&mut game, &world, 12);
         assert_eq!(game.leave(), None);
+    }
+
+    #[test]
+    fn nobody_arrives_looking_at_a_wall() {
+        let (world, game) = game(Format::Everyone, Level::Normal, 4);
+        // Two metres from the front of the house, the middle beyond it.
+        let mut game = game;
+        game.middle = Vec2::new(25.0, 0.0);
+        let at = Vec2::new(8.0, 0.0);
+        let ahead = facing(game.outlook(&world, at));
+        assert!(ahead.x < 0.3, "{ahead}");
     }
 
     #[test]
