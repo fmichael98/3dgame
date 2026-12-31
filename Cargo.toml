@@ -1,0 +1,88 @@
+# 3dgame — workspace.
+#
+# Everything lives in `crates/*`; the dependency direction between crates is enforced by
+# `cargo xtask arch` (see docs/ARCHITECTURE.md).
+
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+repository = "https://github.com/fmichael98/3dgame"
+
+[workspace.dependencies]
+# --- internal crates -------------------------------------------------------
+game-domain = { path = "crates/domain" }
+game-app = { path = "crates/app" }
+
+# --- pure-logic dependencies (allowed in the hexagon core) -----------------
+# Same glam release Bevy 0.20 uses, so vectors cross the boundary for free.
+# `libm` makes every transcendental function bit-identical across platforms.
+glam = { version = "0.33", default-features = false, features = ["std", "libm"] }
+libm = "0.2"
+thiserror = "2"
+
+# --- adapter dependencies --------------------------------------------------
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# The reader of glTF: only the parsing, the pictures are decoded by us.
+gltf = { version = "1.4", default-features = false, features = ["utils", "names", "extras"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
+# --- test-only -------------------------------------------------------------
+proptest = "1"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+unused_qualifications = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# No hidden panics in game code: errors are values.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+# Pedantic lints that fight game/math code more than they help.
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+cast_precision_loss = "allow"
+cast_possible_truncation = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+similar_names = "allow"
+many_single_char_names = "allow"
+float_cmp = "allow"
+# The error types say what can go wrong; a section repeating it adds nothing.
+missing_errors_doc = "allow"
+
+# ---------------------------------------------------------------------------
+# Profiles
+# ---------------------------------------------------------------------------
+# Debug builds stay playable: our code lightly optimised, dependencies fully.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# Millions of triangles are read and sorted once at start-up.
+[profile.dev.package.game-domain]
+opt-level = 3
+
+[profile.dev.package.game-map]
+opt-level = 3
+
+# What the release workflow ships: `cargo build --profile dist`.
+[profile.dist]
+inherits = "release"
+strip = true

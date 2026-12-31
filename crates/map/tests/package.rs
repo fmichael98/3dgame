@@ -1,0 +1,343 @@
+//! A whole package, small and invented, read from a folder; and the real
+//! one, when somebody says where it is.
+
+#![expect(clippy::expect_used, reason = "the helpers of a test are a test")]
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use game_app::session::Session;
+use game_domain::body::{Body, Moves, RADIUS, TALL};
+use game_domain::matter::Matter;
+use game_domain::rng::DetRng;
+use game_domain::solid::Ray;
+use game_domain::units::Axis;
+use game_map::{Package, PackageError};
+use glam::{Vec2, Vec3};
+use serde_json::{Value, json};
+
+/// A PNG of 2×2 pixels, written by hand (stored, not compressed).
+fn small_picture() -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([200, 180, 160, 255]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .expect("a picture");
+    bytes.into_inner()
+}
+
+/// A glTF file: some square panes of the ground, each a mesh of its own.
+struct Drawing {
+    numbers: Vec<u8>,
+    views: Vec<Value>,
+    accessors: Vec<Value>,
+    meshes: Vec<Value>,
+    nodes: Vec<Value>,
+}
+
+impl Drawing {
+    fn new() -> Self {
+        let mut drawing = Self {
+            numbers: Vec::new(),
+            views: Vec::new(),
+            accessors: Vec::new(),
+            meshes: Vec::new(),
+            nodes: Vec::new(),
+        };
+        let picture = small_picture();
+        drawing.view(&picture);
+        drawing
+    }
+
+    fn view(&mut self, bytes: &[u8]) -> usize {
+        let at = self.numbers.len();
+        self.numbers.extend(bytes);
+        self.numbers
+            .resize(self.numbers.len().next_multiple_of(4), 0);
+        self.views
+            .push(json!({"buffer": 0, "byteOffset": at, "byteLength": bytes.len()}));
+        self.views.len() - 1
+    }
+
+    fn floats<const N: usize>(&mut self, rows: &[[f32; N]], kind: &str) -> usize {
+        let bytes: Vec<u8> = rows
+            .iter()
+            .flatten()
+            .flat_map(|number| number.to_le_bytes())
+            .collect();
+        let view = self.view(&bytes);
+        let mut accessor =
+            json!({"bufferView": view, "componentType": 5126, "count": rows.len(), "type": kind});
+        if N == 3 {
+            let edge = |pick: fn(f32, f32) -> f32| {
+                (0..3)
+                    .map(|at| rows.iter().map(|row| row[at]).reduce(pick))
+                    .collect::<Vec<_>>()
+            };
+            accessor["min"] = json!(edge(f32::min));
+            accessor["max"] = json!(edge(f32::max));
+        }
+        self.accessors.push(accessor);
+        self.accessors.len() - 1
+    }
+
+    /// A square of ground around a point of the plan.
+    fn pane(&mut self, name: &str, matter: &str, (east, north): (f32, f32), half: f32, high: f32) {
+        let corners = [(-half, -half), (half, -half), (half, half), (-half, half)]
+            .map(|(x, y)| [east + x, high, -(north + y)]);
+        let positions = self.floats(&corners, "VEC3");
+        let normals = self.floats(&[[0.0, 1.0, 0.0]; 4], "VEC3");
+        let uvs = self.floats(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], "VEC2");
+        let names: Vec<u8> = [0u16, 1, 2, 0, 2, 3]
+            .iter()
+            .flat_map(|i| i.to_le_bytes())
+            .collect();
+        let view = self.view(&names);
+        self.accessors
+            .push(json!({"bufferView": view, "componentType": 5123, "count": 6, "type": "SCALAR"}));
+        self.meshes.push(json!({
+            "name": name,
+            "extras": {"materia": matter, "superficie": "slabs", "zona": "e00n00"},
+            "primitives": [{
+                "attributes": {"POSITION": positions, "NORMAL": normals, "TEXCOORD_0": uvs},
+                "indices": self.accessors.len() - 1,
+                "material": usize::from(matter == "foliage"),
+            }],
+        }));
+        if matter != "foliage" {
+            self.nodes
+                .push(json!({"mesh": self.meshes.len() - 1, "name": name}));
+        }
+    }
+
+    fn tree(&mut self, number: usize, (east, north): (f32, f32)) {
+        self.nodes.push(json!({
+            "mesh": self.meshes.len() - 1,
+            "name": format!("albero{number:04}_fronds_foliage"),
+            "translation": [east, 3.0, -north], "scale": [2.0, 1.0, 2.0],
+        }));
+    }
+
+    fn save(self, file: &Path) {
+        let nodes: Vec<usize> = (0..self.nodes.len()).collect();
+        let look = json!({"baseColorTexture": {"index": 0}, "metallicFactor": 0.0});
+        let mut text = serde_json::to_vec(&json!({
+            "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": nodes}],
+            "nodes": self.nodes, "meshes": self.meshes, "accessors": self.accessors,
+            "bufferViews": self.views, "buffers": [{"byteLength": self.numbers.len()}],
+            "materials": [
+                {"name": "slabs", "pbrMetallicRoughness": look},
+                {"name": "fronds", "alphaMode": "MASK", "doubleSided": true, "pbrMetallicRoughness": look},
+            ],
+            "images": [{"bufferView": 0, "mimeType": "image/png"}], "textures": [{"source": 0}],
+        }))
+        .expect("json");
+        text.resize(text.len().next_multiple_of(4), b' ');
+        let mut out = b"glTF".to_vec();
+        let whole = 12 + 8 + text.len() + 8 + self.numbers.len();
+        out.extend(2u32.to_le_bytes());
+        out.extend((whole as u32).to_le_bytes());
+        out.extend((text.len() as u32).to_le_bytes());
+        out.extend(b"JSON");
+        out.extend(text);
+        out.extend((self.numbers.len() as u32).to_le_bytes());
+        out.extend(b"BIN\0");
+        out.extend(self.numbers);
+        std::fs::write(file, out).expect("the file is written");
+    }
+}
+
+/// Writes a package in a folder of its own.
+fn invented(name: &str, format: u32) -> PathBuf {
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let table = |file: &str, value: Value| {
+        std::fs::write(folder.join(file), value.to_string()).expect("the table is written");
+    };
+    table(
+        "pacchetto.json",
+        json!({"formato": format, "commit": "abc1234", "data": "2026-12-31"}),
+    );
+    table(
+        "alberi.json",
+        json!({"formato": 1, "lontano_da_metri": 70.0}),
+    );
+    table(
+        "luoghi.json",
+        json!({
+            "confini": {"ovest": -60, "sud": -60, "est": 60, "nord": 60},
+            "partenza": {"x": 0, "y": 0, "quota": 1},
+            "sole": {"verso_il_sole": [0, 2, 0]},
+            "luoghi": [{"nome": "Piazza", "tipo": "piazza", "x": 0, "y": 0, "quota": 1,
+                "guarda_da": {"x": 0, "y": -20, "quota": 1, "bussola_gradi": 0}}],
+        }),
+    );
+    table(
+        "camminabile.json",
+        json!({
+            "terreno": {"x": -60, "y": -60, "lato": 120, "colonne": 2, "righe": 2, "quote": [1, 1, 1, 1]},
+            "ostacoli": {"campi": ["ax","ay","bx","by","nx","ny","piede","cima","bit","materia"],
+                "valori": [], "soccorso": 0.3},
+            "pavimenti": [],
+            "liberi": {"x": -60, "y": -60, "lato": 2, "celle": vec!["1".repeat(60); 60]},
+        }),
+    );
+    std::fs::write(folder.join("CREDITI.md"), "Mappa © OpenStreetMap").expect("the credits");
+    let mut city = Drawing::new();
+    city.pane("e00n00_slabs_paving", "paving", (0.0, 0.0), 60.0, 1.0);
+    city.pane("e00n00_slabs_moonstone", "moonstone", (0.0, 0.0), 2.0, 5.0);
+    city.pane("e40n00_grass_earth", "earth", (0.0, 0.0), 7000.0, 0.0);
+    city.pane("chioma000_fronds_foliage", "foliage", (0.0, 0.0), 1.0, 0.0);
+    city.tree(0, (10.0, 5.0));
+    city.tree(1, (-10.0, 5.0));
+    city.save(&folder.join("citta.glb"));
+    folder
+}
+
+#[test]
+fn a_package_becomes_a_city_to_play_in() {
+    let mut said = Vec::new();
+    let package = Package(invented("whole", 1));
+    assert!(Package::is_in(&package.0) && !Package::is_in(Path::new("nowhere")));
+    let city = package.read(&mut |stage| said.push(stage)).expect("a city");
+    assert_eq!(said.len(), 3);
+    assert_eq!(city.origin.commit, "abc1234");
+
+    let scenery = &city.scenery;
+    assert_eq!((scenery.pieces.len(), scenery.surfaces.len()), (3, 2));
+    assert_eq!(
+        (scenery.crowns.len(), scenery.trees.len(), scenery.leaves),
+        (1, 2, Some(1))
+    );
+    assert_eq!(scenery.trees[1].at, Vec3::new(-10.0, 3.0, -5.0));
+    assert_eq!((scenery.far_from, scenery.towards_sun), (70.0, Vec3::Y));
+    assert_eq!(scenery.pictures[0].levels, 2);
+    assert!(scenery.surfaces[1].cut_out && !scenery.surfaces[0].cut_out);
+    // A matter the game does not know yet is still something.
+    assert_eq!(scenery.pieces[1].matter, Matter::Other);
+
+    // The lawn up to the horizon and the leaves stop no shot.
+    let solid = city.world.solid();
+    assert_eq!(solid.triangles(), 4);
+    let down = |east: f32| Ray::new(Vec3::new(east, 9.0, -5.0), -Vec3::Y).expect("a ray");
+    let hit = solid.first_hit(&down(10.0), 50.0).expect("the ground");
+    assert_eq!((hit.matter, hit.point.y), (Matter::Paving, 1.0));
+
+    let game = Session::at_the_range(Arc::new(city.world), "Piazza", 5).expect("a range");
+    assert_eq!(game.body().at(), Vec2::new(0.0, -20.0));
+}
+
+#[test]
+fn what_cannot_be_read_is_said_in_words() {
+    let newer = Package(invented("newer", 2))
+        .read(&mut |_| ())
+        .expect_err("too new");
+    assert!(matches!(newer, PackageError::Format(2)));
+    let nowhere = Package(PathBuf::from("nowhere"))
+        .read(&mut |_| ())
+        .expect_err("no folder");
+    assert!(
+        nowhere.to_string().starts_with("non riesco a leggere"),
+        "{nowhere}"
+    );
+    let folder = invented("broken", 1);
+    std::fs::write(folder.join("citta.glb"), b"not glTF").expect("written");
+    assert!(matches!(
+        Package(folder).read(&mut |_| ()),
+        Err(PackageError::Drawn {
+            file: "citta.glb",
+            ..
+        })
+    ));
+}
+
+/// The real city: `GAME_MAP=/path/rimini-mappa cargo test --release -p game-map -- --ignored`.
+#[test]
+#[ignore = "needs the package of the map (GAME_MAP)"]
+fn the_real_city_is_one_to_play_in() {
+    let folder = std::env::var_os("GAME_MAP").expect("GAME_MAP says where the package is");
+    let started = std::time::Instant::now();
+    let city = Package(folder.into()).read(&mut |_| ()).expect("the city");
+    println!("read in {:.1} s", started.elapsed().as_secs_f32());
+    println!("{} triangles to shoot at", city.world.solid().triangles());
+    let world = Arc::new(city.world);
+    assert!(city.scenery.pieces.len() > 1000 && world.solid().triangles() > 1_000_000);
+    let unknown: Vec<&str> = city
+        .scenery
+        .pieces
+        .iter()
+        .filter(|piece| piece.matter == Matter::Other)
+        .map(|piece| piece.name.as_str())
+        .collect();
+    assert!(unknown.is_empty(), "matters we do not know: {unknown:?}");
+    let started = std::time::Instant::now();
+    let game = Session::at_the_range(Arc::clone(&world), "Piazza Cavour", 1).expect("a range");
+    println!("range laid in {:.3} s", started.elapsed().as_secs_f32());
+    for target in game.range().targets() {
+        println!("  {:?}", target.post);
+    }
+    assert!(game.range().targets().len() >= 10);
+    // Every place with a name is somewhere one can stand.
+    for place in world.places() {
+        let near = world.free_near(place.seen_from, 0.32, 1.8);
+        if !world.is_free(near, 0.32, 1.8) {
+            println!("nobody can stand near «{}» {}", place.name, place.seen_from);
+        }
+    }
+}
+
+/// Many people walk the real city at random, running and jumping: nobody
+/// falls out of it, and where somebody stands something is drawn under the
+/// feet. What does not add up is printed, for `SEGNALAZIONI-MAPPA.md`.
+#[test]
+#[ignore = "needs the package of the map (GAME_MAP)"]
+fn a_crowd_walks_the_real_city() {
+    let folder = std::env::var_os("GAME_MAP").expect("GAME_MAP says where the package is");
+    let world = Package(folder.into())
+        .read(&mut |_| ())
+        .expect("the city")
+        .world;
+    let mut rng = DetRng::new(2026);
+    let (mut steps, mut in_the_air, mut nothing_drawn) = (0u32, 0u32, Vec::new());
+    for _ in 0..400 {
+        let wanted = Vec2::new(rng.between(-900.0, 900.0), rng.between(-800.0, 800.0));
+        let start = world.free_near(wanted, RADIUS, TALL);
+        if !world.is_free(start, RADIUS, TALL) {
+            continue;
+        }
+        let mut body = Body::standing(&world, start, rng.between(-3.0, 3.0));
+        for _ in 0..40 {
+            let moves = Moves {
+                forward: Axis::clamped(1.0),
+                sprint: rng.unit() < 0.5,
+                jump: rng.unit() < 0.2,
+                turn: rng.between(-0.7, 0.7),
+                ..Moves::default()
+            };
+            for step in 0..30 {
+                let turn = if step == 0 { moves.turn } else { 0.0 };
+                body.step(&world, &Moves { turn, ..moves }, false, &mut Vec::new());
+                steps += 1;
+                in_the_air += u32::from(body.is_airborne());
+            }
+            let ground = world.walkable().terrain().height_at(body.at());
+            assert!(
+                body.feet().is_finite() && body.feet() > ground - 0.5,
+                "somebody fell out of the city at {}",
+                body.at()
+            );
+            let footing = world.footing(body.at(), body.feet());
+            if !body.is_airborne() && footing.matter == Matter::Other {
+                nothing_drawn.push(body.at());
+            }
+        }
+    }
+    println!("{steps} steps, {in_the_air} in the air");
+    println!("{} times nothing drawn under the feet", nothing_drawn.len());
+    for at in nothing_drawn.iter().take(40) {
+        println!("  est {:.1}, nord {:.1}", at.x, at.y);
+    }
+    assert!(
+        nothing_drawn.len() * 100 < 400 * 40,
+        "more than one in a hundred"
+    );
+}
