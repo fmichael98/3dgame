@@ -12,5 +12,8 @@ game-domain.workspace = true
 game-app.workspace = true
 bevy.workspace = true
 
+[dev-dependencies]
+game-domain = { workspace = true, features = ["fixtures"] }
+
 [lints]
 workspace = true

@@ -12,7 +12,7 @@ use bevy::light::atmosphere::ScatteringMedium;
 use bevy::light::light_consts::lux;
 use bevy::light::{
     Atmosphere, AtmosphereEnvironmentMapLight, CascadeShadowConfig, CascadeShadowConfigBuilder,
-    GeneratedEnvironmentMapLight, NotShadowCaster, Skybox, SunDisk,
+    EnvironmentMapLight, GeneratedEnvironmentMapLight, NotShadowCaster, Skybox, SunDisk,
 };
 use bevy::pbr::{AtmosphereSettings, DistanceFog, FogFalloff};
 use bevy::post_process::bloom::Bloom;
@@ -309,6 +309,9 @@ fn dress_the_eyes(
         AtmosphereSettings,
         AtmosphereEnvironmentMapLight,
         GeneratedEnvironmentMapLight,
+        // Made by Bevy from the one above, as large as its first sky: left
+        // here it does not fit the next one, and the game closes.
+        EnvironmentMapLight,
         Skybox,
         DistanceFog,
     )>();
