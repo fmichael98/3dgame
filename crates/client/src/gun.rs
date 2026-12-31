@@ -23,7 +23,7 @@ pub const SMALL: f32 = 0.25;
 /// How dark the gun gets where the sun does not reach.
 const SHADE: f32 = 0.3;
 /// Its colours at night, when it would be a black hole in the picture.
-const NIGHT: f32 = 2.6;
+const NIGHT: f32 = 1.9;
 
 /// What holds the gun.
 #[derive(Component, Debug)]

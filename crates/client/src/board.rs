@@ -2,7 +2,7 @@
 //! whom, how one is, where shots come from, who is winning.
 
 use bevy::prelude::*;
-use bevy::ui::{BackgroundGradient, ColorStop, RadialGradient};
+use bevy::ui::{BackgroundGradient, ColorStop, RadialGradient, RadialGradientShape};
 use game_app::domain::event::{MatchEvent, PLAYER, Who};
 use game_app::domain::fighter::{Fighter, HEALTH, Vitals, Zone};
 use game_app::domain::math::{to_plan, wrap_angle, yaw_towards};
@@ -133,8 +133,10 @@ fn spawn(
     let (bold, body) = (&fonts.bold, &fonts.body);
     let red = |alpha: f32| Color::srgba(0.55, 0.02, 0.01, alpha);
     let edges = RadialGradient {
+        // The corners are the darkest, not a ring.
+        shape: RadialGradientShape::FarthestCorner,
         stops: vec![
-            ColorStop::new(red(0.0), percent(52)),
+            ColorStop::new(red(0.0), percent(42)),
             ColorStop::new(red(0.85), percent(100)),
         ],
         ..default()
@@ -543,11 +545,17 @@ fn feel(
         palette::CHALK
     };
     chronicle.red *= 1.0 - (time.delta_secs() * 2.2).min(1.0);
-    let seen = (chronicle.red * 0.55 + (1.0 - part) * 0.75).min(1.0);
-    let seen = if session.0.player().is_up() {
-        seen
-    } else {
-        0.9
+    // A flash at every hit; then only who is badly hurt sees it.
+    let badly = ((0.62 - part) / 0.62).max(0.0);
+    let seen = (chronicle.red * 0.4 + badly * 0.65).min(0.8);
+    let playing = session
+        .0
+        .skirmish()
+        .is_some_and(|game| game.phase() != Phase::Over);
+    let seen = match (playing, session.0.player().is_up()) {
+        (false, _) => 0.0,
+        (true, false) => 0.45,
+        (true, true) => seen,
     };
     let (visibility, gradient) = &mut *blood;
     visibility.set_if_neq(if seen > 0.03 {
