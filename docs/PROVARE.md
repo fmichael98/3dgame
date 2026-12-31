@@ -2,7 +2,7 @@
 
 Serve un PC con Windows, una scheda video che regga Vulkan o DirectX 12 (il gioco è pensato per una RTX 3070 Ti) e circa 4 GB di memoria libera.
 
-1. Scompatta tutto lo zip in una cartella: `3dgame.exe`, `assets` e `rimini-mappa` devono restare vicini.
+1. Scompatta tutto lo zip in una cartella. Se dentro non c'è `rimini-mappa`, scompatta lì anche lo zip della mappa: `3dgame.exe`, `assets` e `rimini-mappa` devono stare vicini.
 2. Avvia `3dgame.exe`. Windows può dire che non conosce il programma: «Ulteriori informazioni», poi «Esegui comunque».
 3. La città si prepara in qualche secondo; poi c'è il menu.
 

@@ -22,9 +22,11 @@ nella radice della repo, accanto al programma, o indicato con `--map`.
 
 ## Dentro lo zip del gioco
 
-Chi gioca scarica uno zip solo, con la mappa dentro. Il flusso `Windows` la
+La mappa può viaggiare nello stesso zip del gioco: il flusso `Windows` la
 prende da una *release* di questa repo, `mappa-<commit>`, dove il pacchetto è
-allegato (fuori da git) insieme alla sua impronta. Per una mappa nuova:
+allegato (fuori da git) insieme alla sua impronta. Se quella release non c'è,
+lo zip esce senza mappa e chi gioca la mette accanto. Le sessioni cloud non
+possono creare release: la fa l'autore, così:
 
 ```sh
 gh release create mappa-<commit> rimini-mappa.zip rimini-mappa.zip.sha256 \

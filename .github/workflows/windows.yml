@@ -1,8 +1,8 @@
 name: Windows
 
 # Il gioco per Windows, pronto da provare: programma, caratteri, suoni,
-# figure e mappa in uno zip. La mappa sta in una release di questa repo
-# (docs/MAPPA.md), fuori da git. Parte a mano, o quando si mette un'etichetta
+# figure in uno zip. Se c'è la release con la mappa (docs/MAPPA.md) dentro
+# va anche quella; altrimenti la mappa si mette accanto. Parte a mano, o quando si mette un'etichetta
 # v*: allora lo zip diventa una release.
 on:
   workflow_dispatch:
@@ -39,6 +39,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           commit="$(tr -d '[:space:]' < mappa-commit.txt)"
+          if ! gh release view "mappa-$commit" > /dev/null 2>&1; then
+            echo "::warning::Non c'è la release mappa-$commit: lo zip esce senza la mappa."
+            exit 0
+          fi
           gh release download "mappa-$commit" --pattern 'rimini-mappa.zip*' --dir mappa-zip
           (cd mappa-zip && sha256sum --check rimini-mappa.zip.sha256)
           7z x mappa-zip/rimini-mappa.zip -odist/3dgame > /dev/null
