@@ -1,0 +1,677 @@
+//! The match: some fighters in an arena of the city, everybody against
+//! everybody or side against side, until somebody has enough points or the
+//! time is over. The first fighter is the person who plays; the others have
+//! a [`Mind`].
+
+use glam::Vec2;
+use thiserror::Error;
+
+use crate::body::{Moves, RADIUS, TALL};
+use crate::event::{Event, MatchEvent, PLAYER, Struck, Who};
+use crate::fighter::{Fighter, Zone};
+use crate::math::yaw_towards;
+use crate::mind::{self, Level, Mind, View};
+use crate::nav::{Footpaths, Spot};
+use crate::rng::DetRng;
+use crate::solid::Ray;
+use crate::units::Ticks;
+use crate::weapon::{Gun, Hands, Report};
+use crate::world::{Place, World};
+
+/// How far a shot goes, in metres.
+pub const REACH: f32 = 600.0;
+/// How large the arena is around its place, in metres.
+pub const ARENA: f32 = 72.0;
+/// Before the clock starts.
+pub const WARMUP: Ticks = Ticks::from_centis(300);
+/// How long one stays down.
+pub const DOWN: Ticks = Ticks::from_centis(320);
+/// How long one may stay out of the arena.
+pub const PATIENCE: Ticks = Ticks::from_centis(800);
+/// How far a shot is heard by who may come to see.
+const HEARD_WITHIN: f32 = 60.0;
+/// Fewer places to walk to than this are not an arena.
+const FEWEST_SPOTS: usize = 400;
+/// The most fighters in a match.
+pub const MOST: usize = 12;
+
+/// Who fights whom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Format {
+    /// Everybody for themselves.
+    #[default]
+    Everyone,
+    /// Two sides.
+    Sides,
+}
+
+/// How a match is played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rules {
+    /// Who fights whom.
+    pub format: Format,
+    /// How many fighters, the player included: from 2 to [`MOST`].
+    pub fighters: usize,
+    /// How good the others are.
+    pub level: Level,
+    /// Points that end it.
+    pub goal: u32,
+    /// Time that ends it.
+    pub length: Ticks,
+}
+
+impl Rules {
+    /// The usual match of a format.
+    pub const fn usual(format: Format, level: Level) -> Self {
+        let (fighters, goal) = match format {
+            Format::Everyone => (8, 25),
+            Format::Sides => (10, 50),
+        };
+        Self {
+            format,
+            fighters,
+            level,
+            goal,
+            length: Ticks::from_centis(30_000),
+        }
+    }
+}
+
+/// Why there is no match somewhere.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum SkirmishError {
+    /// Not enough ground to run on.
+    #[error("intorno a «{0}» non c'è abbastanza spazio per uno scontro")]
+    TooNarrow(String),
+}
+
+/// How a fighter is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Tally {
+    /// Others brought down.
+    pub downs: u32,
+    /// Of those, with a shot in the head.
+    pub heads: u32,
+    /// Times it went down.
+    pub falls: u32,
+    /// Others brought down since it last went down.
+    pub streak: u32,
+}
+
+/// Where the match is at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// About to begin.
+    Warmup(Ticks),
+    /// Against the clock.
+    Running(Ticks),
+    /// It is over.
+    Over,
+}
+
+/// See the [module docs](self).
+#[derive(Debug, Clone)]
+pub struct Skirmish {
+    rules: Rules,
+    paths: Footpaths,
+    middle: Vec2,
+    fighters: Vec<Fighter>,
+    /// One for each fighter but the player.
+    minds: Vec<Mind>,
+    sides: Vec<u8>,
+    guns: Vec<Gun>,
+    tallies: Vec<Tally>,
+    phase: Phase,
+    /// What the player can still spend out of the arena.
+    leave: Ticks,
+    now: u64,
+    rng: DetRng,
+}
+
+impl Skirmish {
+    /// A match around a place. Slow: the arena is walked first.
+    pub fn around(
+        world: &World,
+        place: &Place,
+        rules: Rules,
+        seed: u64,
+    ) -> Result<Self, SkirmishError> {
+        let middle = world.free_near(place.at, RADIUS, TALL);
+        let paths = Footpaths::around(world, middle, ARENA);
+        if paths.spots().len() < FEWEST_SPOTS {
+            return Err(SkirmishError::TooNarrow(place.name.clone()));
+        }
+        let mut rng = DetRng::new(seed);
+        let count = rules.fighters.clamp(2, MOST);
+        let sides = (0..count)
+            .map(|who| match rules.format {
+                Format::Everyone => who as u8,
+                Format::Sides => (who % 2) as u8,
+            })
+            .collect();
+        let mut seeds = || rng.next_u64();
+        let minds = (1..count)
+            .map(|_| Mind::new(rules.level, seeds()))
+            .collect();
+        let fighters = (0..count)
+            .map(|_| Fighter::new(world, middle, 0.0, seeds()))
+            .collect();
+        let guns = (0..count)
+            .map(|who| {
+                if who == PLAYER {
+                    Gun::Corso
+                } else {
+                    mind::favourite(&mut rng)
+                }
+            })
+            .collect();
+        let mut game = Self {
+            rules,
+            paths,
+            middle,
+            fighters,
+            minds,
+            sides,
+            guns,
+            tallies: vec![Tally::default(); count],
+            phase: Phase::Warmup(WARMUP),
+            leave: PATIENCE,
+            now: 0,
+            rng,
+        };
+        game.line_up(world);
+        Ok(game)
+    }
+
+    /// The same match from the beginning.
+    pub fn again(&mut self, world: &World) {
+        self.tallies.fill(Tally::default());
+        self.phase = Phase::Warmup(WARMUP);
+        self.leave = PATIENCE;
+        self.minds.iter_mut().for_each(Mind::wake);
+        self.line_up(world);
+    }
+
+    /// How it is played.
+    pub fn rules(&self) -> &Rules {
+        &self.rules
+    }
+
+    /// Everybody; the first is the player.
+    pub fn fighters(&self) -> &[Fighter] {
+        &self.fighters
+    }
+
+    /// How everybody is doing.
+    pub fn tallies(&self) -> &[Tally] {
+        &self.tallies
+    }
+
+    /// The side of a fighter; each its own when everybody is alone.
+    pub fn side(&self, who: Who) -> u8 {
+        self.sides.get(who).copied().unwrap_or(0)
+    }
+
+    /// Whether two fight on the same side.
+    pub fn are_mates(&self, one: Who, other: Who) -> bool {
+        self.side(one) == self.side(other)
+    }
+
+    /// Where the match is at.
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    /// How long the player may still stay out of the arena; `None` inside.
+    pub fn leave(&self) -> Option<Ticks> {
+        (self.leave < PATIENCE).then_some(self.leave)
+    }
+
+    /// The points of a side.
+    pub fn points(&self, side: u8) -> u32 {
+        self.tallies
+            .iter()
+            .zip(&self.sides)
+            .filter(|(_, of)| **of == side)
+            .map(|(tally, _)| tally.downs)
+            .sum()
+    }
+
+    /// Everybody from the best to the worst.
+    pub fn standings(&self) -> Vec<Who> {
+        let mut order: Vec<Who> = (0..self.fighters.len()).collect();
+        order.sort_by_key(|who| {
+            let tally = self.tallies[*who];
+            (core::cmp::Reverse(tally.downs), tally.falls, *who)
+        });
+        order
+    }
+
+    /// The side that is ahead; `None` when two are.
+    pub fn leader(&self) -> Option<u8> {
+        let mut sides = self.sides.clone();
+        sides.sort_unstable();
+        sides.dedup();
+        let best = sides.iter().map(|side| self.points(*side)).max()?;
+        let mut first = sides.iter().filter(|side| self.points(**side) == best);
+        let leader = first.next().copied();
+        leader.filter(|_| first.next().is_none())
+    }
+
+    // --- places ----------------------------------------------------------
+
+    /// Everybody at their first place, far from the others.
+    fn line_up(&mut self, world: &World) {
+        let mut taken: Vec<(Vec2, u8)> = Vec::new();
+        for who in 0..self.fighters.len() {
+            let side = self.side(who);
+            let mut best: Option<(f32, Spot)> = None;
+            for _ in 0..40 {
+                let Some(spot) = self.paths.any(&mut self.rng) else {
+                    break;
+                };
+                let at = self.paths.at(spot);
+                let price: f32 = taken
+                    .iter()
+                    .map(|(there, of)| {
+                        let far = at.distance(*there);
+                        // Near one's own, far from the others.
+                        if *of == side {
+                            (far - 5.0).abs()
+                        } else {
+                            400.0 / far.max(1.0)
+                        }
+                    })
+                    .sum();
+                if best.is_none_or(|(least, _)| price < least) {
+                    best = Some((price, spot));
+                }
+            }
+            if let Some((_, spot)) = best {
+                self.put(world, who, spot);
+                taken.push((self.paths.at(spot), side));
+            }
+        }
+    }
+
+    /// Somebody comes back where no foe sees, near none.
+    fn bring_back(&mut self, world: &World, who: Who) {
+        let mut best: Option<(f32, Spot)> = None;
+        for _ in 0..24 {
+            let Some(spot) = self.paths.any(&mut self.rng) else {
+                return;
+            };
+            let at = self.paths.at(spot);
+            let mut worth = 0.0_f32;
+            let mut nearest = f32::MAX;
+            for (other, fighter) in self.fighters.iter().enumerate() {
+                if other == who || !fighter.is_up() {
+                    continue;
+                }
+                let far = fighter.body().at().distance(at);
+                if self.are_mates(who, other) {
+                    worth += if far < 25.0 { 4.0 } else { 0.0 };
+                    continue;
+                }
+                nearest = nearest.min(far);
+                let eye = fighter.body().eye();
+                if far < 60.0 && world.solid().is_clear(eye, self.paths.above(spot, 1.5)) {
+                    worth -= 25.0;
+                }
+            }
+            // Far enough is enough: not always at the farthest corner.
+            worth += nearest.min(38.0);
+            if best.is_none_or(|(most, _)| worth > most) {
+                best = Some((worth, spot));
+            }
+        }
+        if let Some((_, spot)) = best {
+            self.put(world, who, spot);
+        }
+    }
+
+    fn put(&mut self, world: &World, who: Who, spot: Spot) {
+        let at = self.paths.at(spot);
+        let yaw = yaw_towards(self.middle - at);
+        if let Some(fighter) = self.fighters.get_mut(who) {
+            fighter.come_back(world, at, yaw);
+        }
+        if let Some(mind) = who.checked_sub(1).and_then(|mind| self.minds.get_mut(mind)) {
+            mind.wake();
+        }
+    }
+
+    // --- playing ---------------------------------------------------------
+
+    /// Advances by one step; the player asks for `moves` and `hands`.
+    pub fn step(&mut self, world: &World, moves: &Moves, hands: Hands, events: &mut Vec<Event>) {
+        self.now += 1;
+        let running = matches!(self.phase, Phase::Running(_));
+        let asked = self.asked(world, moves, hands, running);
+        let mut shots: Vec<(Who, Ray)> = Vec::new();
+        let (mut heard, mut reports) = (Vec::new(), Vec::new());
+        for (who, (moves, hands)) in asked.into_iter().enumerate() {
+            let fighter = &mut self.fighters[who];
+            if !fighter.is_up() {
+                continue;
+            }
+            fighter.act(world, &moves, hands, &mut heard, &mut reports);
+            events.extend(heard.drain(..).map(|stirred| Event::Body(who, stirred)));
+            for report in reports.drain(..) {
+                match report {
+                    Report::Fired(ray) => shots.push((who, ray)),
+                    other => events.push(Event::Gun(who, other)),
+                }
+            }
+        }
+        // Everybody has moved: now the shots, all at the same moment.
+        for (who, ray) in shots {
+            self.shoot(world, who, ray, events);
+        }
+        if running {
+            self.watch_the_edge(events);
+        }
+        for who in 0..self.fighters.len() {
+            if self.fighters[who].rest() && self.phase != Phase::Over {
+                self.bring_back(world, who);
+                events.push(Event::Match(MatchEvent::Back(who)));
+            }
+        }
+        self.keep_time(events);
+    }
+
+    /// What everybody wants to do in this step.
+    fn asked(
+        &mut self,
+        world: &World,
+        moves: &Moves,
+        hands: Hands,
+        running: bool,
+    ) -> Vec<(Moves, Hands)> {
+        let mut asked = Vec::with_capacity(self.fighters.len());
+        // Before the clock one looks around, and nothing else.
+        asked.push(if running {
+            (*moves, hands)
+        } else {
+            let look = Moves {
+                turn: moves.turn,
+                tilt: moves.tilt,
+                ..Moves::default()
+            };
+            let hands = Hands {
+                take: hands.take,
+                aim: hands.aim,
+                ..Hands::default()
+            };
+            (look, hands)
+        });
+        let mut minds = core::mem::take(&mut self.minds);
+        for (index, mind) in minds.iter_mut().enumerate() {
+            let me = index + 1;
+            let idle = !running || !self.fighters[me].is_up();
+            let mut wanted = if idle {
+                Default::default()
+            } else {
+                mind.decide(&View {
+                    world,
+                    paths: &self.paths,
+                    fighters: &self.fighters,
+                    sides: &self.sides,
+                    me,
+                    now: self.now,
+                })
+            };
+            let gun = self.guns[me];
+            if self.fighters[me].arms().held() != gun {
+                wanted.1.take = Some(gun);
+            }
+            asked.push(wanted);
+        }
+        self.minds = minds;
+        asked
+    }
+
+    fn shoot(&mut self, world: &World, who: Who, ray: Ray, events: &mut Vec<Event>) {
+        let wall = world.solid().first_hit(&ray, REACH);
+        let reach = wall.map_or(REACH, |hit| hit.distance);
+        let met = self
+            .fighters
+            .iter()
+            .enumerate()
+            .filter(|(other, _)| *other != who && !self.are_mates(who, *other))
+            .filter_map(|(other, fighter)| {
+                let (far, zone) = fighter.met_by(&ray)?;
+                (far < reach).then_some((other, far, zone))
+            })
+            .min_by(|one, other| one.1.total_cmp(&other.1));
+        let end = met.map_or(wall.map(Struck::City), |(hit, far, zone)| {
+            Some(Struck::Fighter {
+                who: hit,
+                at: ray.at(far),
+                zone,
+            })
+        });
+        events.push(Event::Shot { who, ray, end });
+        self.tell_of_a_shot(world, who);
+        if let Some((hit, far, zone)) = met {
+            let gun = self.fighters[who].arms().held();
+            let spec = gun.spec();
+            let part = if who == PLAYER {
+                1.0
+            } else {
+                self.rules.level.damage()
+            };
+            let damage = spec.damage_at(far) * zone.times(&spec) * part;
+            self.hurt((hit, damage, zone), who, gun, events);
+        }
+    }
+
+    fn hurt(
+        &mut self,
+        (who, damage, zone): (Who, f32, Zone),
+        by: Who,
+        gun: Gun,
+        events: &mut Vec<Event>,
+    ) {
+        if !self.fighters[who].is_up() || self.phase == Phase::Over {
+            return;
+        }
+        if self.fighters[who].hurt(damage, DOWN) {
+            self.tallies[who].falls += 1;
+            self.tallies[who].streak = 0;
+            if by != who {
+                let tally = &mut self.tallies[by];
+                tally.downs += 1;
+                tally.streak += 1;
+                tally.heads += u32::from(zone == Zone::Head);
+            }
+            events.push(Event::Match(MatchEvent::Down { who, by, gun, zone }));
+        } else {
+            events.push(Event::Match(MatchEvent::Hurt { who, by, zone }));
+        }
+        if let Some(mind) = who.checked_sub(1).and_then(|mind| self.minds.get_mut(mind)) {
+            mind.feel(by);
+        }
+    }
+
+    /// Who is near enough may come to see who is shooting.
+    fn tell_of_a_shot(&mut self, world: &World, who: Who) {
+        // The first shot of a burst is enough.
+        if !(self.now + who as u64).is_multiple_of(5) {
+            return;
+        }
+        let at = self.fighters[who].body().at();
+        let mut minds = core::mem::take(&mut self.minds);
+        for (index, mind) in minds.iter_mut().enumerate() {
+            let me = index + 1;
+            let near = self.fighters[me].body().at().distance(at) < HEARD_WITHIN;
+            if near && self.fighters[me].is_up() && !self.are_mates(me, who) {
+                let view = View {
+                    world,
+                    paths: &self.paths,
+                    fighters: &self.fighters,
+                    sides: &self.sides,
+                    me,
+                    now: self.now,
+                };
+                mind.hear(&view, at);
+            }
+        }
+        self.minds = minds;
+    }
+
+    /// The player comes back inside, or goes down.
+    fn watch_the_edge(&mut self, events: &mut Vec<Event>) {
+        let player = &self.fighters[PLAYER];
+        let out = player.body().at().distance(self.middle) > ARENA + 6.0;
+        if !out || !player.is_up() {
+            self.leave = PATIENCE;
+        } else if let Some(left) = self.leave.less_one() {
+            self.leave = left;
+        } else {
+            self.leave = PATIENCE;
+            let gun = self.fighters[PLAYER].arms().held();
+            self.hurt((PLAYER, f32::MAX, Zone::Trunk), PLAYER, gun, events);
+        }
+    }
+
+    fn keep_time(&mut self, events: &mut Vec<Event>) {
+        self.phase = match self.phase {
+            Phase::Warmup(left) => left.less_one().map_or_else(
+                || {
+                    events.push(Event::Match(MatchEvent::Started));
+                    Phase::Running(self.rules.length)
+                },
+                Phase::Warmup,
+            ),
+            Phase::Running(left) => {
+                let most = self.sides.iter().map(|side| self.points(*side)).max();
+                let won = most.is_some_and(|most| most >= self.rules.goal);
+                match left.less_one() {
+                    Some(left) if !won => Phase::Running(left),
+                    _ => {
+                        events.push(Event::Match(MatchEvent::Over));
+                        Phase::Over
+                    }
+                }
+            }
+            Phase::Over => Phase::Over,
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures;
+    use crate::units::TICK_RATE;
+
+    fn game(format: Format, level: Level, seed: u64) -> (World, Skirmish) {
+        let world = fixtures::world();
+        let place = world.places()[0].clone();
+        let rules = Rules::usual(format, level);
+        let game = Skirmish::around(&world, &place, rules, seed).expect("a match");
+        (world, game)
+    }
+
+    fn play(game: &mut Skirmish, world: &World, seconds: u32) -> Vec<Event> {
+        let mut events = Vec::new();
+        for _ in 0..seconds * TICK_RATE {
+            game.step(world, &Moves::default(), Hands::default(), &mut events);
+        }
+        events
+    }
+
+    fn downs(events: &[Event]) -> usize {
+        let down = |event: &&Event| matches!(event, Event::Match(MatchEvent::Down { .. }));
+        events.iter().filter(down).count()
+    }
+
+    #[test]
+    fn they_look_for_each_other_and_somebody_wins() {
+        let (world, mut game) = game(Format::Everyone, Level::Normal, 3);
+        let events = play(&mut game, &world, 60);
+        assert!(downs(&events) >= 5, "{} in a minute", downs(&events));
+        let falls: u32 = game.tallies().iter().map(|tally| tally.falls).sum();
+        assert_eq!(falls as usize, downs(&events));
+        play(&mut game, &world, 60 * 5);
+        assert_eq!(game.phase(), Phase::Over);
+        let best = game.standings()[0];
+        assert!(game.tallies()[best].downs > 0);
+        let still = play(&mut game, &world, 5);
+        assert_eq!(downs(&still), 0, "it is over");
+        game.again(&world);
+        assert!(matches!(game.phase(), Phase::Warmup(_)));
+        assert_eq!(game.points(0), 0);
+    }
+
+    #[test]
+    fn nobody_shoots_their_own_side() {
+        let (world, mut game) = game(Format::Sides, Level::Hard, 8);
+        let mut some = 0;
+        for event in play(&mut game, &world, 90) {
+            if let Event::Match(MatchEvent::Down { who, by, .. }) = event {
+                assert!(!game.are_mates(who, by), "{by} shot {who}");
+                some += 1;
+            }
+        }
+        assert!(some > 5);
+        assert_eq!(game.points(0) + game.points(1), some);
+    }
+
+    #[test]
+    fn before_the_clock_nobody_moves_and_everybody_is_apart() {
+        let (world, mut game) = game(Format::Everyone, Level::Normal, 5);
+        let before: Vec<Vec2> = game.fighters().iter().map(|one| one.body().at()).collect();
+        for (one, at) in before.iter().enumerate() {
+            for other in &before[one + 1..] {
+                assert!(at.distance(*other) > 5.0, "{at} {other}");
+            }
+        }
+        play(&mut game, &world, 2);
+        let after: Vec<Vec2> = game.fighters().iter().map(|one| one.body().at()).collect();
+        assert_eq!(before, after);
+    }
+
+    #[test]
+    fn a_harder_level_hurts_the_player_more() {
+        let falls = |level| {
+            (0..4)
+                .map(|seed| {
+                    let (world, mut game) = game(Format::Everyone, level, seed);
+                    play(&mut game, &world, 40);
+                    game.tallies()[PLAYER].falls
+                })
+                .sum::<u32>()
+        };
+        let (easy, hard) = (falls(Level::Easy), falls(Level::Hard));
+        assert!(hard > easy, "easy {easy}, hard {hard}");
+    }
+
+    #[test]
+    fn who_leaves_the_arena_goes_down_after_a_while() {
+        let (world, mut game) = game(Format::Everyone, Level::Easy, 1);
+        play(&mut game, &world, 4);
+        game.middle = Vec2::new(500.0, 0.0);
+        let mut events = Vec::new();
+        while game.tallies[PLAYER].falls == 0 {
+            game.step(&world, &Moves::default(), Hands::default(), &mut events);
+            assert!(game.now < 3000);
+        }
+        assert!(
+            events
+                .iter()
+                .any(|event| matches!(event, Event::Match(MatchEvent::Down { who: PLAYER, .. })))
+        );
+    }
+
+    #[test]
+    fn the_same_seed_gives_the_same_match() {
+        let run = || {
+            let (world, mut game) = game(Format::Sides, Level::Normal, 21);
+            play(&mut game, &world, 45);
+            (game.fighters().to_vec(), game.tallies().to_vec())
+        };
+        assert_eq!(run(), run());
+    }
+}

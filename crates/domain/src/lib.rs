@@ -10,15 +10,26 @@
 //! * [`body`] — somebody who walks, runs, jumps, crouches and slides;
 //! * [`weapon`] — guns: rate of fire, spread, recoil, reloading;
 //! * [`target`] and [`range`] — the first game mode, a shooting range;
+//! * [`fighter`] — somebody with a body, guns and a life to lose;
+//! * [`skirmish`] — the second mode, a match; [`mind`] — who plays it
+//!   without a person, finding the way with [`nav`];
+//! * [`event`] — what happened in a step, for eyes and ears;
 //! * [`matter`] — what things are made of, for whatever hits them;
 //! * [`math`], [`rng`], [`units`], [`grid`] — the tools of the above.
 
+extern crate alloc;
+
 pub mod body;
+pub mod event;
+pub mod fighter;
 pub mod grid;
 pub mod math;
 pub mod matter;
+pub mod mind;
+pub mod nav;
 pub mod range;
 pub mod rng;
+pub mod skirmish;
 pub mod solid;
 pub mod target;
 pub mod units;

@@ -1,4 +1,5 @@
-//! The game in progress: one player in a city, at the shooting range.
+//! The game in progress: a city, and somebody who plays in it at one of its
+//! modes.
 //!
 //! It advances one step at a time from the [`Input`] of that step and says
 //! what happened ([`Event`]): views, sounds and one day the network only
@@ -6,17 +7,18 @@
 
 use std::sync::Arc;
 
-use game_domain::body::{Body, Gait, Moves, Stirred};
+use game_domain::body::{Body, Moves};
+use game_domain::event::PLAYER;
+pub use game_domain::event::{Event, MatchEvent, Struck, Who};
+use game_domain::fighter::Fighter;
 use game_domain::math::to_plan;
 use game_domain::range::{Phase, Range, RangeError, RangeEvent};
-use game_domain::solid::{Hit, Ray};
-use game_domain::weapon::{Arms, Gun, Hands, Report, Stance};
-use game_domain::world::World;
-use glam::{Vec2, Vec3};
+use game_domain::skirmish::{self, REACH, Rules, Skirmish, SkirmishError};
+use game_domain::solid::Ray;
+use game_domain::weapon::{Arms, Gun, Hands, Report};
+use game_domain::world::{Place, World};
+use glam::Vec2;
 use thiserror::Error;
-
-/// How far a shot goes, in metres.
-const REACH: f32 = 600.0;
 
 /// What the player asks for in one step.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -25,37 +27,19 @@ pub struct Input {
     pub moves: Moves,
     /// Hands.
     pub hands: Hands,
-    /// Start a run at the range, or leave it.
+    /// Start a run at the range, or leave it; play again when a match is over.
     pub start: bool,
-    /// Go back to where the range is shot from.
+    /// At the range: go back to where one shoots from.
     pub back: bool,
 }
 
-/// What happened in a step.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Event {
-    /// The body did something that is heard.
-    Body(Stirred),
-    /// The gun did something other than firing.
-    Gun(Report),
-    /// A shot left, along this line, and ended there.
-    Shot {
-        /// The line.
-        ray: Ray,
-        /// Where it ended; nothing when it went into the sky.
-        end: Option<Struck>,
-    },
-    /// Something happened at the range.
-    Range(RangeEvent),
-}
-
-/// What a shot ended on.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Struck {
-    /// The city.
-    City(Hit),
-    /// A target, here.
-    Target(Vec3),
+/// What is played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Targets, alone.
+    Range,
+    /// Against opponents, by these rules.
+    Skirmish(Rules),
 }
 
 /// Why a game does not begin.
@@ -67,35 +51,63 @@ pub enum BeginError {
     /// There is no room for a range there.
     #[error(transparent)]
     Range(#[from] RangeError),
+    /// There is no room for a match there.
+    #[error(transparent)]
+    Skirmish(#[from] SkirmishError),
+}
+
+#[derive(Debug, Clone)]
+enum Game {
+    Range { me: Fighter, range: Range },
+    Skirmish(Box<Skirmish>),
 }
 
 /// See the [module docs](self).
 #[derive(Debug, Clone)]
 pub struct Session {
     world: Arc<World>,
-    body: Body,
-    arms: Arms,
-    range: Range,
+    game: Game,
     /// Steps since the beginning.
     now: u64,
     events: Vec<Event>,
 }
 
 impl Session {
-    /// A shooting range at a named place.
-    pub fn at_the_range(world: Arc<World>, place: &str, seed: u64) -> Result<Self, BeginError> {
+    /// A game of a mode at a named place.
+    pub fn begin(
+        world: Arc<World>,
+        place: &str,
+        mode: Mode,
+        seed: u64,
+    ) -> Result<Self, BeginError> {
         let place = world
             .place(place)
             .ok_or_else(|| BeginError::NoSuchPlace(place.to_owned()))?;
-        let range = Range::around(&world, place, seed)?;
-        let (stand, yaw) = range.stand();
+        let game = match mode {
+            Mode::Range => Self::range_at(&world, place, seed)?,
+            Mode::Skirmish(rules) => {
+                Game::Skirmish(Box::new(Skirmish::around(&world, place, rules, seed)?))
+            }
+        };
         Ok(Self {
-            body: Body::standing(&world, stand, yaw),
-            arms: Arms::new(seed),
-            range,
+            game,
             now: 0,
             events: Vec::new(),
             world,
+        })
+    }
+
+    /// A shooting range at a named place.
+    pub fn at_the_range(world: Arc<World>, place: &str, seed: u64) -> Result<Self, BeginError> {
+        Self::begin(world, place, Mode::Range, seed)
+    }
+
+    fn range_at(world: &World, place: &Place, seed: u64) -> Result<Game, BeginError> {
+        let range = Range::around(world, place, seed)?;
+        let (stand, yaw) = range.stand();
+        Ok(Game::Range {
+            me: Fighter::new(world, stand, yaw, seed),
+            range,
         })
     }
 
@@ -104,19 +116,51 @@ impl Session {
         &self.world
     }
 
+    /// The same city, to begin another game in.
+    pub fn share_world(&self) -> Arc<World> {
+        Arc::clone(&self.world)
+    }
+
+    /// Everybody in the game; the first is the player.
+    pub fn fighters(&self) -> &[Fighter] {
+        match &self.game {
+            Game::Range { me, .. } => core::slice::from_ref(me),
+            Game::Skirmish(game) => game.fighters(),
+        }
+    }
+
+    /// The player.
+    pub fn player(&self) -> &Fighter {
+        match &self.game {
+            Game::Range { me, .. } => me,
+            Game::Skirmish(game) => &game.fighters()[PLAYER],
+        }
+    }
+
     /// The player's body.
     pub fn body(&self) -> &Body {
-        &self.body
+        self.player().body()
     }
 
     /// The player's guns.
     pub fn arms(&self) -> &Arms {
-        &self.arms
+        self.player().arms()
     }
 
-    /// The range.
-    pub fn range(&self) -> &Range {
-        &self.range
+    /// The range, if that is what is played.
+    pub fn range(&self) -> Option<&Range> {
+        match &self.game {
+            Game::Range { range, .. } => Some(range),
+            Game::Skirmish(_) => None,
+        }
+    }
+
+    /// The match, if that is what is played.
+    pub fn skirmish(&self) -> Option<&Skirmish> {
+        match &self.game {
+            Game::Range { .. } => None,
+            Game::Skirmish(game) => Some(game),
+        }
     }
 
     /// Steps since the beginning.
@@ -126,7 +170,8 @@ impl Session {
 
     /// Half angle of the cone the next shot falls in.
     pub fn spread(&self) -> f32 {
-        self.arms.spread(self.stance())
+        let me = self.player();
+        me.arms().spread(me.stance())
     }
 
     /// What happened in the last step.
@@ -134,23 +179,17 @@ impl Session {
         &self.events
     }
 
-    /// Puts the player somewhere else: for looking around and for pictures.
+    /// Puts the player at the range somewhere else: for looking around and
+    /// for pictures. Nobody moves in a match but on their legs.
     pub fn stand_at(&mut self, at: Vec2, yaw: f32, pitch: f32) {
-        self.body = Body::standing(&self.world, at, yaw);
-        let look = Moves {
-            tilt: pitch,
-            ..Moves::default()
-        };
-        self.body.step(&self.world, &look, false, &mut Vec::new());
-    }
-
-    fn stance(&self) -> Stance {
-        let gait = self.body.gait();
-        Stance {
-            speed: self.body.speed(),
-            airborne: self.body.is_airborne(),
-            crouched: matches!(gait, Gait::Crouched | Gait::Sliding(_)),
-            sprinting: gait == Gait::Sprinting,
+        if let Game::Range { me, .. } = &mut self.game {
+            me.stand_at(&self.world, at, yaw);
+            let look = Moves {
+                tilt: pitch,
+                ..Moves::default()
+            };
+            let (heard, reports) = (&mut Vec::new(), &mut Vec::new());
+            me.act(&self.world, &look, Hands::default(), heard, reports);
         }
     }
 
@@ -158,57 +197,22 @@ impl Session {
     pub fn step(&mut self, input: &Input) {
         self.events.clear();
         self.now += 1;
-        let mut said = Vec::new();
-        if input.start {
-            self.range.toggle(&mut said);
-            if matches!(self.range.phase(), Phase::Countdown(_)) {
-                self.arms.refill();
+        match &mut self.game {
+            Game::Range { me, range } => {
+                shoot_at_targets(&self.world, me, range, input, self.now, &mut self.events);
+            }
+            Game::Skirmish(game) => {
+                if input.start && game.phase() == skirmish::Phase::Over {
+                    game.again(&self.world);
+                }
+                game.step(&self.world, &input.moves, input.hands, &mut self.events);
             }
         }
-        if input.back {
-            let (stand, yaw) = self.range.stand();
-            self.body = Body::standing(&self.world, stand, yaw);
-        }
-        self.range.step(&mut said);
-
-        // Pulling the trigger or aiming ends a sprint.
-        let mut moves = input.moves;
-        moves.sprint &= !input.hands.trigger && !input.hands.aim;
-        let mut heard = Vec::new();
-        self.body
-            .step(&self.world, &moves, self.arms.aim() > 0.5, &mut heard);
-        self.events.extend(heard.into_iter().map(Event::Body));
-
-        let look = (self.body.eye(), self.body.yaw(), self.body.pitch());
-        let mut reports = Vec::new();
-        self.arms
-            .step(input.hands, self.stance(), look, &mut reports);
-        for report in reports {
-            let event = match report {
-                Report::Fired(ray) => self.shoot(ray, &mut said),
-                other => Event::Gun(other),
-            };
-            self.events.push(event);
-        }
-        self.events.extend(said.into_iter().map(Event::Range));
-    }
-
-    fn shoot(&mut self, ray: Ray, said: &mut Vec<RangeEvent>) -> Event {
-        self.range.count_shot();
-        let wall = self.world.solid().first_hit(&ray, REACH);
-        let reach = wall.map_or(REACH, |hit| hit.distance);
-        let end = if let Some(met) = self.range.first_met(&ray, reach, self.now) {
-            self.range.strike(met, &self.arms.held().spec(), said);
-            Some(Struck::Target(ray.at(met.1)))
-        } else {
-            wall.map(Struck::City)
-        };
-        Event::Shot { ray, end }
     }
 
     /// The named place nearest to the player.
     pub fn nearest_place(&self) -> Option<&str> {
-        let here = to_plan(self.body.eye());
+        let here = to_plan(self.body().eye());
         let distance = |at: Vec2| at.distance_squared(here);
         self.world
             .places()
@@ -219,21 +223,82 @@ impl Session {
 
     /// The gun that is not in the hands.
     pub fn other_gun(&self) -> Gun {
-        match self.arms.held() {
+        match self.arms().held() {
             Gun::Corso => Gun::Pigna,
             Gun::Pigna => Gun::Corso,
         }
     }
 }
 
+/// A step at the range.
+fn shoot_at_targets(
+    world: &World,
+    me: &mut Fighter,
+    range: &mut Range,
+    input: &Input,
+    now: u64,
+    events: &mut Vec<Event>,
+) {
+    let mut said = Vec::new();
+    if input.start {
+        range.toggle(&mut said);
+        if matches!(range.phase(), Phase::Countdown(_)) {
+            me.refill();
+        }
+    }
+    if input.back {
+        let (stand, yaw) = range.stand();
+        me.stand_at(world, stand, yaw);
+    }
+    range.step(&mut said);
+    let (mut heard, mut reports) = (Vec::new(), Vec::new());
+    me.act(world, &input.moves, input.hands, &mut heard, &mut reports);
+    events.extend(heard.into_iter().map(|one| Event::Body(PLAYER, one)));
+    for report in reports {
+        events.push(match report {
+            Report::Fired(ray) => shoot(world, me, range, ray, now, &mut said),
+            other => Event::Gun(PLAYER, other),
+        });
+    }
+    events.extend(said.into_iter().map(Event::Range));
+}
+
+fn shoot(
+    world: &World,
+    me: &Fighter,
+    range: &mut Range,
+    ray: Ray,
+    now: u64,
+    said: &mut Vec<RangeEvent>,
+) -> Event {
+    range.count_shot();
+    let wall = world.solid().first_hit(&ray, REACH);
+    let reach = wall.map_or(REACH, |hit| hit.distance);
+    let end = if let Some(met) = range.first_met(&ray, reach, now) {
+        range.strike(met, &me.arms().held().spec(), said);
+        Some(Struck::Target(ray.at(met.1)))
+    } else {
+        wall.map(Struck::City)
+    };
+    Event::Shot {
+        who: PLAYER,
+        ray,
+        end,
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use game_domain::body::Gait;
     use game_domain::fixtures;
     use game_domain::math::{atan2, wrap_angle};
     use game_domain::matter::Matter;
+    use game_domain::mind::Level;
     use game_domain::rng::DetRng;
+    use game_domain::skirmish::Format;
     use game_domain::target::{HEAD, Part, Pose};
     use game_domain::units::Axis;
+    use glam::Vec3;
 
     use super::*;
 
@@ -278,6 +343,7 @@ mod tests {
         let still = |target: &&game_domain::target::Target| target.post.track == 0.0;
         let target = *game
             .range()
+            .expect("a range")
             .targets()
             .iter()
             .find(still)
@@ -349,7 +415,10 @@ mod tests {
             ..Input::default()
         });
         assert_eq!(game.arms().rounds(), 30);
-        assert!(matches!(game.range().phase(), Phase::Countdown(_)));
+        assert!(matches!(
+            game.range().expect("a range").phase(),
+            Phase::Countdown(_)
+        ));
         let run = Moves {
             forward: Axis::clamped(1.0),
             sprint: true,
@@ -371,6 +440,28 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, Event::Shot { .. }))
         );
+    }
+
+    #[test]
+    fn a_match_is_played_and_played_again() {
+        let mut rules = Rules::usual(Format::Everyone, Level::Hard);
+        rules.goal = 1;
+        let world = Arc::new(fixtures::world());
+        let mode = Mode::Skirmish(rules);
+        let mut game = Session::begin(world, "Piazza di prova", mode, 4).expect("a match");
+        assert!(game.range().is_none() && game.fighters().len() == 8);
+        let phase = |game: &Session| game.skirmish().expect("a match").phase();
+        while phase(&game) != skirmish::Phase::Over {
+            game.step(&Input::default());
+            assert!(game.now() < 60 * 320, "it ends");
+        }
+        let again = Input {
+            start: true,
+            ..Input::default()
+        };
+        game.step(&again);
+        assert!(matches!(phase(&game), skirmish::Phase::Warmup(_)));
+        assert!(game.player().is_up());
     }
 
     #[test]
@@ -408,6 +499,7 @@ mod tests {
             let lying = |pose: Pose| pose == Pose::Down;
             let down = game
                 .range()
+                .expect("a range")
                 .targets()
                 .iter()
                 .filter(|t| lying(t.pose()))
