@@ -4,7 +4,7 @@
 use bevy::input::mouse::AccumulatedMouseScroll;
 use bevy::prelude::*;
 
-use crate::flow::{Paused, Screen, Step};
+use crate::flow::{Paused, Screen, Session, Step};
 use crate::look::{Fonts, palette, written};
 
 /// How many times nearer, at the least, at the most, and at first.
@@ -94,10 +94,11 @@ fn hold(
     keys: Res<ButtonInput<KeyCode>>,
     wheel: Res<AccumulatedMouseScroll>,
     paused: Res<Paused>,
+    session: Res<Session>,
     time: Res<Time>,
     mut spyglass: ResMut<Spyglass>,
 ) {
-    let held = keys.pressed(KeyCode::KeyC) && !paused.0;
+    let held = keys.pressed(KeyCode::KeyC) && !paused.0 && session.0.drive().is_none();
     if held && wheel.delta.y != 0.0 {
         // A touchpad gives many small numbers, a wheel ones.
         spyglass.turn(wheel.delta.y.clamp(-3.0, 3.0));

@@ -29,10 +29,10 @@ jobs:
       - name: Prepara la cartella
         shell: bash
         run: |
-          mkdir -p dist/3dgame
-          cp target/dist/game.exe dist/3dgame/3dgame.exe
-          cp -r assets dist/3dgame/assets
-          cp docs/PROVARE.md dist/3dgame/LEGGIMI.txt
+          mkdir -p dist/Ariminum
+          cp target/dist/game.exe dist/Ariminum/Ariminum.exe
+          cp -r assets dist/Ariminum/assets
+          cp docs/PROVARE.md dist/Ariminum/LEGGIMI.txt
       - name: Mette la mappa accanto
         shell: bash
         env:
@@ -45,11 +45,11 @@ jobs:
           fi
           gh release download "mappa-$commit" --pattern 'rimini-mappa.zip*' --dir mappa-zip
           (cd mappa-zip && sha256sum --check rimini-mappa.zip.sha256)
-          7z x mappa-zip/rimini-mappa.zip -odist/3dgame > /dev/null
-          test -f dist/3dgame/rimini-mappa/citta.glb
+          7z x mappa-zip/rimini-mappa.zip -odist/Ariminum > /dev/null
+          test -f dist/Ariminum/rimini-mappa/citta.glb
       - uses: actions/upload-artifact@v4
         with:
-          name: 3dgame-windows
+          name: Ariminum-windows
           path: dist
           retention-days: 14
       - name: Pubblica (solo con un'etichetta)
@@ -58,5 +58,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd dist && 7z a "3dgame-${GITHUB_REF_NAME}-windows.zip" 3dgame
-          gh release create "$GITHUB_REF_NAME" "3dgame-${GITHUB_REF_NAME}-windows.zip" --generate-notes
+          cd dist && 7z a "Ariminum-${GITHUB_REF_NAME}-windows.zip" Ariminum
+          gh release create "$GITHUB_REF_NAME" "Ariminum-${GITHUB_REF_NAME}-windows.zip" --generate-notes

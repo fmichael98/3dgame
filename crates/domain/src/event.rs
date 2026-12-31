@@ -3,6 +3,7 @@
 use glam::Vec3;
 
 use crate::body::Stirred;
+use crate::drive::DriveEvent;
 use crate::fighter::Zone;
 use crate::range::RangeEvent;
 use crate::solid::{Hit, Ray};
@@ -34,6 +35,8 @@ pub enum Event {
     Range(RangeEvent),
     /// Something happened in the match.
     Match(MatchEvent),
+    /// Something happened to the car.
+    Drive(DriveEvent),
 }
 
 /// What a shot ended on.

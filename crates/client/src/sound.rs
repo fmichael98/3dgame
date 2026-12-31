@@ -9,6 +9,8 @@ use std::path::Path;
 use bevy::audio::{AudioSource, PlaybackMode, Volume};
 use bevy::prelude::*;
 use game_app::domain::body::Stirred;
+use game_app::domain::car::Bump;
+use game_app::domain::drive::DriveEvent;
 use game_app::domain::event::{MatchEvent, PLAYER, Who};
 use game_app::domain::fighter::Zone;
 use game_app::domain::matter::{Break, Matter};
@@ -23,7 +25,7 @@ use crate::config::ClientConfig;
 use crate::flow::{Happened, Screen, Session, Step};
 
 /// Samples per second.
-const RATE: u32 = 44_100;
+pub(crate) const RATE: u32 = 44_100;
 
 /// A sound in one or more takes: never twice the same.
 type Takes = Vec<Handle<AudioSource>>;
@@ -65,7 +67,7 @@ impl Plugin for SoundPlugin {
 
 /// A sound being made: one number for each sample.
 #[derive(Debug, Clone)]
-struct Wave(Vec<f32>);
+pub(crate) struct Wave(pub(crate) Vec<f32>);
 
 /// One of the two simplest filters: what passes is below or above a tone.
 #[derive(Debug, Clone, Copy)]
@@ -127,18 +129,27 @@ impl Wave {
 
     /// As a WAV file, gently limited and as loud as asked.
     fn file(self, peak: f32) -> AudioSource {
+        let count = self.0.len();
+        // The last hundredth of a second closes softly: no click.
+        self.written(peak, |at| ((count - at) as f32 / 441.0).min(1.0))
+    }
+
+    /// The same for what is played again and again: it does not close.
+    pub(crate) fn looped(self, peak: f32) -> AudioSource {
+        self.written(peak, |_| 1.0)
+    }
+
+    fn written(self, peak: f32, close: impl Fn(usize) -> f32) -> AudioSource {
         let squeezed: Vec<f32> = self.0.iter().map(|sample| sample.tanh()).collect();
         let highest = squeezed
             .iter()
             .fold(1e-6_f32, |high, sample| high.max(sample.abs()));
-        let count = squeezed.len();
         let data: Vec<u8> = squeezed
             .iter()
             .enumerate()
             .flat_map(|(at, sample)| {
-                // The last hundredth of a second closes softly: no click.
-                let close = ((count - at) as f32 / 441.0).min(1.0);
-                ((sample / highest * peak * close * f32::from(i16::MAX)) as i16).to_le_bytes()
+                let value = sample / highest * peak * close(at);
+                ((value * f32::from(i16::MAX)) as i16).to_le_bytes()
             })
             .collect();
         let mut bytes = Vec::with_capacity(data.len() + 44);
@@ -552,6 +563,33 @@ impl Voice<'_, '_, '_> {
         }
     }
 
+    fn at_the_wheel(&mut self, sounds: &Sounds, event: DriveEvent) {
+        let breaking = |wanted: Break| {
+            let mut all = sounds.impacts.iter();
+            all.find(|(of, _)| *of == wanted).map(|(_, takes)| takes)
+        };
+        match event {
+            DriveEvent::Bump(Bump::Wall(speed)) => {
+                let loud = (speed / 14.0).clamp(0.08, 0.9);
+                self.near(&sounds.hurt, loud);
+                self.near(&sounds.body, loud);
+                if let Some(takes) = breaking(Break::Dents) {
+                    self.near(takes, loud * 0.8);
+                }
+            }
+            DriveEvent::Bump(Bump::Ground(speed)) => {
+                self.near(&sounds.body, (speed / 9.0).clamp(0.05, 0.6));
+            }
+            DriveEvent::Splash => {
+                self.near(&sounds.slide, 0.8);
+                if let Some(takes) = breaking(Break::Yields) {
+                    self.near(takes, 0.9);
+                }
+            }
+            DriveEvent::Back => self.near(&sounds.magazine_in, 0.3),
+        }
+    }
+
     fn at_the_range(&mut self, sounds: &Sounds, event: RangeEvent) {
         match event {
             RangeEvent::TargetHit { part, down, .. } => {
@@ -598,6 +636,7 @@ fn play(
             Event::Body(who, stirred) => voice.body(&sounds, *who, *stirred),
             Event::Match(event) => voice.at_the_match(&sounds, *event),
             Event::Range(event) => voice.at_the_range(&sounds, *event),
+            Event::Drive(event) => voice.at_the_wheel(&sounds, *event),
         }
     }
 }

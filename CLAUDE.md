@@ -1,6 +1,6 @@
-# 3dgame — istruzioni per chi ci lavora
+# Ariminum (repo `3dgame`) — istruzioni per chi ci lavora
 
-Un gioco (FPS contro avversari guidati dal computer) dentro la mappa 3D di Rimini. Rust, nucleo
+Un gioco (FPS contro avversari guidati dal computer, e guida libera in auto) dentro la mappa 3D di Rimini. Rust, nucleo
 puro e deterministico, Bevy 0.20 solo come adattatore. Prima di toccare il
 codice leggi `docs/ARCHITECTURE.md`; il lavoro da fare è in `docs/ROADMAP.md`,
 nell'ordine in cui è scritto.

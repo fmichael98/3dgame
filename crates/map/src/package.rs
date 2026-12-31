@@ -129,7 +129,7 @@ impl Package {
         let solid = Solid::new(glb::blocks(&pieces, &surfaces, told.bounds).map_err(drawn)?);
         let credits = String::from_utf8_lossy(&self.file("CREDITI.md")?).into_owned();
         Ok(City {
-            world: World::new(walkable, solid, told.places, told.start),
+            world: World::new(walkable, solid, told.places, told.start).with_streets(told.streets),
             scenery: Scenery {
                 pieces: pieces.into_iter().map(|(_, piece)| piece).collect(),
                 leaves: city.leaves(),

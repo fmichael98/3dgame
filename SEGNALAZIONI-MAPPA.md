@@ -3,6 +3,20 @@
 Le scrive il gioco; le passa l'autore. Coordinate in pianta: est, nord, in
 metri dall'origine della mappa. Qui non si corregge niente.
 
+## `Rimini3D`, commit `d767280` (31/12/2026)
+
+Prima mappa presa dalla repo nuova: formato e nomi sono gli stessi, il gioco
+non ha dovuto cambiare niente. Provata anche in auto: 69 partenze, 38 km di
+strade seguite da `strade` in `luoghi.json`.
+
+1. **«Parco 25 Aprile» non ha strade per auto entro 160 metri**: se è giusto
+   così, niente da fare.
+2. **Una strada per auto passa sulla loggia di Palazzo dell'Arengo**: senza
+   nome, da est -145,1 nord 3,8 a est -149,1 nord 9,2. Lì il pavimento è a
+   5,95 m, in cima ai gradini, e sopra c'è il soffitto: un'auto non ci arriva.
+   In `luoghi.json` dovrebbe essere solo per chi va a piedi. Il gioco evita di
+   partire da lì.
+
 ## Commit `cce5c1d` (31/12/2026)
 
 Niente di nuovo da segnalare. Prove fatte: 480.000 passi a caso per la città,

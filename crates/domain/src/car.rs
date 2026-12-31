@@ -1,0 +1,793 @@
+//! A car: a weight on four springs, pushed by its tyres.
+//!
+//! On the plan it is the classic two-axle model: every axle has a grip that
+//! depends on the weight it carries and on the ground, spent between going,
+//! braking and turning. Up and down every wheel has a spring that follows
+//! the ground, so that kerbs, steps, slopes and jumps come by themselves.
+//! Measures are those of a compact off-roader of the early 2000s, the same as
+//! `assets/veicoli/rav4.glb`.
+
+use glam::Vec2;
+
+use crate::math::{atan2, facing, lerp, right_of, sin_cos, wrap_angle};
+use crate::matter::Matter;
+use crate::units::{Axis, DT};
+use crate::walkable::{STEP_RISE, Stature};
+use crate::world::World;
+
+/// From the middle, between the axles, to the front bumper and to the spare
+/// wheel behind.
+pub const NOSE: f32 = 2.03;
+/// See [`NOSE`].
+pub const TAIL: f32 = 2.19;
+/// From side to side, and from the ground to the roof.
+pub const WIDE: f32 = 1.75;
+/// See [`WIDE`].
+pub const TALL: f32 = 1.64;
+/// From the front axle to the rear one, and between two wheels of an axle.
+pub const WHEELBASE: f32 = 2.44;
+/// See [`WHEELBASE`].
+pub const TRACK: f32 = 1.48;
+/// Of a wheel with its tyre.
+pub const WHEEL_RADIUS: f32 = 0.331;
+/// Where the wheels are, from the middle: ahead and to the right; front
+/// left, front right, rear left, rear right.
+pub const WHEELS: [Vec2; 4] = [
+    Vec2::new(WHEELBASE / 2.0, -TRACK / 2.0),
+    Vec2::new(WHEELBASE / 2.0, TRACK / 2.0),
+    Vec2::new(-WHEELBASE / 2.0, -TRACK / 2.0),
+    Vec2::new(-WHEELBASE / 2.0, TRACK / 2.0),
+];
+
+const MASS: f32 = 1400.0;
+/// Around the vertical, across and along, over the mass.
+const YAW_INERTIA: f32 = 1.75;
+const PITCH_INERTIA: f32 = 1.5;
+const ROLL_INERTIA: f32 = 0.42;
+/// How high the weight is.
+const WEIGHT_AT: f32 = 0.55;
+const GRAVITY: f32 = 9.81;
+/// What reaches the wheels, in watts, and the most they push, in newtons.
+const POWER: f32 = 80_000.0;
+const PUSH: f32 = 7_200.0;
+/// Air: newtons for every (m/s)².
+const DRAG: f32 = 0.52;
+/// Rolling, and the engine that holds back when nobody accelerates.
+const ROLLING: f32 = 180.0;
+const HOLDING: f32 = 650.0;
+/// How fast it goes backwards at the most.
+const BACKWARDS: f32 = 9.0;
+/// The most the front wheels turn, and how fast the hands turn them.
+const LOCK: f32 = 0.61;
+const HANDS: f32 = 2.6;
+const HANDS_BACK: f32 = 4.5;
+/// The shape of the grip of a tyre against how much it slides sideways.
+const STIFF: f32 = 9.0;
+const SHAPE: f32 = 1.45;
+/// Springs: stiffness and damping of one wheel over the mass it carries.
+const SPRING: f32 = 95.0;
+const DAMPER: f32 = 7.0;
+/// How far a spring gives before the stop, from where it rests.
+const TRAVEL: f32 = 0.16;
+/// Parts of a step the movement on the plan is worked out in.
+const PARTS: u8 = 4;
+/// Of every round thing its edge is made of.
+const EDGE: f32 = 0.3;
+/// What is left of the speed against a wall.
+const BOUNCE: f32 = 0.12;
+/// The gears: metres per second at the end of each.
+const GEARS: [f32; 5] = [9.0, 17.0, 26.0, 36.0, 52.0];
+
+/// What hands and feet ask of the car.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Pedals {
+    /// To the right (+) or to the left (−).
+    pub steer: Axis,
+    /// Ahead (+); braking, then backwards (−).
+    pub gas: Axis,
+    /// The hand brake.
+    pub hand_brake: bool,
+}
+
+/// A wheel.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Wheel {
+    /// How high the ground under it is, as the tyre feels it.
+    ground: f32,
+    /// What it stands on.
+    matter: Option<Matter>,
+    /// How far it has turned.
+    turn: f32,
+    /// What it carries, over its share at rest: 0 in the air.
+    load: f32,
+    /// How much its spring is pressed, from where it rests.
+    pressed: f32,
+}
+
+impl Wheel {
+    /// How far it has turned, in radians.
+    pub fn turn(&self) -> f32 {
+        self.turn
+    }
+
+    /// How much higher than at rest it is under the body.
+    pub fn pressed(&self) -> f32 {
+        self.pressed
+    }
+
+    /// Whether it touches the ground.
+    pub fn is_down(&self) -> bool {
+        self.load > 0.0
+    }
+
+    /// What it stands on.
+    pub fn matter(&self) -> Option<Matter> {
+        self.matter.filter(|_| self.is_down())
+    }
+}
+
+/// See the [module docs](self).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Car {
+    at: Vec2,
+    yaw: f32,
+    velocity: Vec2,
+    /// Turning towards the left, in radians a second.
+    spin: f32,
+    /// How high the bottom of the wheels would be at rest.
+    height: f32,
+    rise: f32,
+    /// Nose up (+), and leaning to the right (+).
+    pitch: f32,
+    roll: f32,
+    pitching: f32,
+    rolling: f32,
+    /// How far the front wheels are turned to the right.
+    steer: f32,
+    wheels: [Wheel; 4],
+    /// The last push and its side, over the mass: ahead and to the right.
+    pushed: Vec2,
+    /// How much the tyres slide, from 0 to 1.
+    sliding: f32,
+    gas: f32,
+    braking: bool,
+}
+
+/// What happened to it in a step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Bump {
+    /// Against something, this fast (metres per second).
+    Wall(f32),
+    /// The springs hit their stops, this fast.
+    Ground(f32),
+}
+
+impl Car {
+    /// A car at rest somewhere.
+    pub fn parked(world: &World, at: Vec2, yaw: f32) -> Self {
+        let mut car = Self {
+            at,
+            yaw: wrap_angle(yaw),
+            velocity: Vec2::ZERO,
+            spin: 0.0,
+            height: world.walkable().top_support(at).height(),
+            rise: 0.0,
+            pitch: 0.0,
+            roll: 0.0,
+            pitching: 0.0,
+            rolling: 0.0,
+            steer: 0.0,
+            wheels: [Wheel::default(); 4],
+            pushed: Vec2::ZERO,
+            sliding: 0.0,
+            gas: 0.0,
+            braking: false,
+        };
+        for index in 0..4 {
+            let under = world.footing(car.wheel_at(index), car.height + STEP_RISE);
+            car.wheels[index].ground = under.height;
+            car.wheels[index].matter = Some(under.matter);
+            car.wheels[index].load = 1.0;
+        }
+        let ground = |of: [usize; 2]| of.map(|index| car.wheels[index].ground);
+        let mean = |[a, b]: [f32; 2]| f32::midpoint(a, b);
+        let (front, rear) = (mean(ground([0, 1])), mean(ground([2, 3])));
+        let (left, right) = (mean(ground([0, 2])), mean(ground([1, 3])));
+        car.height = f32::midpoint(front, rear);
+        car.pitch = (front - rear) / WHEELBASE;
+        car.roll = (left - right) / TRACK;
+        car
+    }
+
+    /// Its middle, on the plan.
+    pub fn at(&self) -> Vec2 {
+        self.at
+    }
+
+    /// How high the bottom of its wheels is above the sea.
+    pub fn height(&self) -> f32 {
+        self.height
+    }
+
+    /// Where it looks: 0 = north, growing towards west.
+    pub fn yaw(&self) -> f32 {
+        self.yaw
+    }
+
+    /// Nose up (+), in radians.
+    pub fn pitch(&self) -> f32 {
+        self.pitch
+    }
+
+    /// Leaning to the right (+), in radians.
+    pub fn roll(&self) -> f32 {
+        self.roll
+    }
+
+    /// How it moves on the plan.
+    pub fn velocity(&self) -> Vec2 {
+        self.velocity
+    }
+
+    /// How fast it goes ahead; negative backwards.
+    pub fn speed(&self) -> f32 {
+        self.velocity.dot(facing(self.yaw))
+    }
+
+    /// How far the front wheels are turned to the right, in radians.
+    pub fn steer(&self) -> f32 {
+        self.steer
+    }
+
+    /// The wheels, in the order of [`WHEELS`].
+    pub fn wheels(&self) -> &[Wheel; 4] {
+        &self.wheels
+    }
+
+    /// How much the tyres slide on the ground, from 0 to 1.
+    pub fn sliding(&self) -> f32 {
+        self.sliding
+    }
+
+    /// How far the accelerator is down, from 0 to 1.
+    pub fn gas(&self) -> f32 {
+        self.gas
+    }
+
+    /// Whether the brake lights are on.
+    pub fn is_braking(&self) -> bool {
+        self.braking
+    }
+
+    /// Whether it goes backwards, or is about to.
+    pub fn is_reversing(&self) -> bool {
+        self.speed() < -0.2
+    }
+
+    /// The gear, from 1, and how far up its revs are, from 0 to 1.
+    pub fn gear(&self) -> (usize, f32) {
+        let speed = self.speed();
+        if speed < 0.0 {
+            return (1, (-speed / GEARS[0]).min(1.0));
+        }
+        let gear = GEARS.iter().position(|end| speed < end * 0.94);
+        let gear = gear.unwrap_or(GEARS.len() - 1);
+        (gear + 1, (speed / GEARS[gear]).min(1.0))
+    }
+
+    /// Where a wheel is on the plan.
+    pub fn wheel_at(&self, index: usize) -> Vec2 {
+        self.point(WHEELS[index])
+    }
+
+    /// A point of the car, given ahead and to the right of its middle.
+    fn point(&self, from: Vec2) -> Vec2 {
+        let ahead = facing(self.yaw);
+        self.at + ahead * from.x + right_of(ahead) * from.y
+    }
+
+    /// The room it takes, round thing by round thing along its edge.
+    fn edge() -> impl Iterator<Item = Vec2> {
+        let (nose, tail) = (NOSE - EDGE, TAIL - EDGE);
+        let y = WIDE / 2.0 - EDGE;
+        let across = [-1.0, -0.34, 0.34, 1.0];
+        let front = across.map(|part| Vec2::new(nose, y * part));
+        let rear = across.map(|part| Vec2::new(-tail, y * part));
+        let along = [-1.25, -0.6, 0.0, 0.58, 1.15];
+        let left = along.map(|part| Vec2::new(part, -y));
+        let right = along.map(|part| Vec2::new(part, y));
+        front.into_iter().chain(rear).chain(left).chain(right)
+    }
+
+    fn stature(&self) -> Stature {
+        Stature {
+            radius: EDGE,
+            feet: self.height,
+            tall: TALL,
+        }
+    }
+
+    /// Whether nothing is in the way where it is.
+    pub fn has_room(&self, world: &World) -> bool {
+        Self::edge().all(|from| {
+            let mut free = true;
+            let at = self.point(from);
+            world
+                .walkable()
+                .pushes(at, self.stature(), |push| free &= push.length() < 0.02);
+            free
+        })
+    }
+
+    /// Advances by one step.
+    pub fn step(&mut self, world: &World, pedals: &Pedals, bumps: &mut Vec<Bump>) {
+        self.feel_the_ground(world);
+        let part = DT / f32::from(PARTS);
+        self.sliding *= 0.8;
+        for _ in 0..PARTS {
+            self.turn_the_wheel(pedals.steer.get(), part);
+            self.roll_on(pedals, part);
+            self.meet_walls(world, bumps);
+            self.bounce(part, bumps);
+        }
+        self.rest(pedals);
+    }
+
+    /// The tyres climb a kerb the faster the faster they go.
+    fn feel_the_ground(&mut self, world: &World) {
+        let quick = (self.velocity.length() * 0.9 + 0.8) * DT;
+        for index in 0..4 {
+            let at = self.wheel_at(index);
+            let wheel = &mut self.wheels[index];
+            // A wheel in the air looks for the ground from where it is.
+            let from = wheel.ground.max(self.height - 0.3);
+            let under = world.footing(at, from);
+            wheel.matter = Some(under.matter);
+            let change = under.height - wheel.ground;
+            // Up as fast as it can; down it falls, and the spring follows.
+            wheel.ground += change.clamp(-(quick + 6.0 * DT), quick);
+        }
+    }
+
+    /// The faster it goes, the less the hands dare: at any speed the wheel
+    /// all the way round is about the most the tyres can do.
+    fn turn_the_wheel(&mut self, asked: f32, part: f32) {
+        let speed = self.velocity.length().max(1.0);
+        let most = (1.5 * GRAVITY * WHEELBASE / (speed * speed)).clamp(0.035, LOCK);
+        let wanted = asked * most;
+        let back = wanted * self.steer < 0.0 || wanted.abs() < self.steer.abs();
+        let rate = if back { HANDS_BACK } else { HANDS };
+        self.steer += (wanted - self.steer).clamp(-rate * part, rate * part);
+    }
+
+    /// The grip of the ground under an axle, for its weight.
+    fn grip(&self, wheels: [usize; 2]) -> f32 {
+        wheels
+            .into_iter()
+            .map(|index| {
+                let wheel = &self.wheels[index];
+                let hold = match wheel.matter {
+                    Some(Matter::Asphalt | Matter::Other) | None => 1.0,
+                    Some(Matter::Gravel) => 0.68,
+                    Some(Matter::Earth | Matter::Foliage) => 0.6,
+                    Some(Matter::Water) => 0.3,
+                    Some(_) => 0.9,
+                };
+                hold * wheel.load.min(2.0) * GRAVITY / 4.0
+            })
+            .sum()
+    }
+
+    /// Engine, brakes and tyres; everything over the mass.
+    fn roll_on(&mut self, pedals: &Pedals, part: f32) {
+        let ahead = facing(self.yaw);
+        let aside = right_of(ahead);
+        let (go, slip) = (self.velocity.dot(ahead), self.velocity.dot(aside));
+        let half = WHEELBASE / 2.0;
+        let gas = pedals.gas.get();
+        // The same pedal brakes, and backs when it is still.
+        self.braking = gas < 0.0 && go > 0.6 || gas > 0.0 && go < -0.6;
+        self.gas = if self.braking { 0.0 } else { gas.abs() };
+        let (mut drive, mut brake) = (0.0, 0.0);
+        if self.braking {
+            brake = gas.abs() * 1.05 * GRAVITY;
+        } else if gas > 0.0 {
+            drive = gas * (POWER / go.max(1.0)).min(PUSH) / MASS;
+        } else if gas < 0.0 && go > -BACKWARDS {
+            drive = gas * PUSH * 0.6 / MASS;
+        } else {
+            brake = HOLDING / MASS * (go.abs() / 4.0).min(1.0);
+        }
+        let (sin, cos) = sin_cos(self.steer);
+        let mut push = Vec2::ZERO;
+        let mut torque = 0.0;
+        for (axle, wheels) in [[0, 1], [2, 3]].into_iter().enumerate() {
+            let front = axle == 0;
+            let grip = self.grip(wheels);
+            let reach = if front { half } else { -half };
+            // How this axle moves, along its wheels and across them.
+            let side = slip - self.spin * reach;
+            let (along, across) = if front {
+                (cos * go + sin * side, cos * side - sin * go)
+            } else {
+                (go, side)
+            };
+            let locked = !front && pedals.hand_brake;
+            let hold = if locked { grip * 0.75 } else { brake / 2.0 };
+            // A brake stops, it does not push back.
+            let still = (along.abs() * 0.5 / part).min(hold);
+            let long = (drive / 2.0 - along.signum() * still).clamp(-grip, grip);
+            // What is left of the grip goes sideways.
+            let spare = (grip * grip - long * long).max(0.0);
+            let spare = spare.sqrt().max(grip * 0.25);
+            let spare = if locked { spare * 0.6 } else { spare };
+            let angle = atan2(across, along.abs() + 0.5);
+            let (hold, _) = sin_cos(SHAPE * atan2(STIFF * angle, 1.0));
+            // Never more than what stops the sliding in this instant.
+            let most = across.abs() * 0.5 / part;
+            let lateral = -(hold * spare).clamp(-most, most);
+            let slides = (across.abs() - 1.2).max(0.0) / 5.0;
+            let slides = if locked {
+                slides + along.abs() / 12.0
+            } else {
+                slides
+            };
+            if grip > 0.0 {
+                self.sliding = self.sliding.max(slides.min(1.0));
+            }
+            let force = if front {
+                Vec2::new(cos * long - sin * lateral, sin * long + cos * lateral)
+            } else {
+                Vec2::new(long, lateral)
+            };
+            push += force;
+            torque -= force.y * reach;
+            for index in wheels {
+                let quick = if locked { 0.0 } else { along };
+                let turn = self.wheels[index].turn + quick / WHEEL_RADIUS * part;
+                self.wheels[index].turn = wrap_angle(turn);
+            }
+        }
+        let quick = self.velocity.length();
+        let air = (DRAG * quick * quick + ROLLING * (quick / 2.0).min(1.0)) / MASS;
+        push -= Vec2::new(go, slip).normalize_or_zero() * air;
+        self.pushed = push;
+        self.velocity += (ahead * push.x + aside * push.y + self.downhill()) * part;
+        // A little is lost turning on the spot.
+        self.spin = (self.spin + torque / YAW_INERTIA * part) * (1.0 - 0.35 * part);
+        self.at += self.velocity * part;
+        self.yaw = wrap_angle(self.yaw + self.spin * part);
+    }
+
+    /// What the slope adds: nothing for wheels in the air.
+    fn downhill(&self) -> Vec2 {
+        let down = self.wheels.iter().filter(|wheel| wheel.is_down()).count();
+        let mean = |of: [usize; 2]| {
+            of.map(|index| self.wheels[index].ground)
+                .iter()
+                .sum::<f32>()
+                / 2.0
+        };
+        let ahead = facing(self.yaw);
+        let steep = (mean([0, 1]) - mean([2, 3])) / WHEELBASE;
+        let lean = (mean([1, 3]) - mean([0, 2])) / TRACK;
+        let slope = ahead * steep.clamp(-0.6, 0.6) + right_of(ahead) * lean.clamp(-0.6, 0.6);
+        -slope * GRAVITY * down as f32 / 4.0
+    }
+
+    /// Out of what it is in, and turned by where it was hit.
+    fn meet_walls(&mut self, world: &World, bumps: &mut Vec<Bump>) {
+        let mut hardest = 0.0_f32;
+        for from in Self::edge() {
+            let at = self.point(from);
+            let (mut deepest, mut far) = (Vec2::ZERO, 0.0);
+            world.walkable().pushes(at, self.stature(), |push| {
+                if push.length() > far {
+                    (deepest, far) = (push, push.length());
+                }
+            });
+            if far <= 1e-4 {
+                continue;
+            }
+            let normal = deepest / far;
+            self.at += deepest;
+            let arm = at - normal * EDGE - self.at;
+            // The point of the car that touches, going around with it.
+            let here = self.velocity + Vec2::new(-arm.y, arm.x) * self.spin;
+            let into = -here.dot(normal);
+            if into <= 0.0 {
+                continue;
+            }
+            hardest = hardest.max(into);
+            let lever = arm.perp_dot(normal);
+            let give = 1.0 + lever * lever / YAW_INERTIA;
+            let bounce = if into > 1.5 { BOUNCE } else { 0.0 };
+            let kick = (1.0 + bounce) * into / give;
+            // Along the wall it scrapes.
+            let slide = here + normal * into;
+            let scrape = slide.normalize_or_zero() * (kick * 0.25).min(slide.length() * 0.5);
+            let change = normal * kick - scrape;
+            self.velocity += change;
+            self.spin += arm.perp_dot(change) / YAW_INERTIA;
+        }
+        if hardest > 1.0 {
+            bumps.push(Bump::Wall(hardest));
+        }
+    }
+
+    /// The springs, and the body on them.
+    fn bounce(&mut self, part: f32, bumps: &mut Vec<Bump>) {
+        let (mut lift, mut nose, mut lean) = (-GRAVITY, 0.0, 0.0);
+        let mut hardest = 0.0_f32;
+        for (wheel, place) in self.wheels.iter_mut().zip(WHEELS) {
+            let above = self.height + self.pitch * place.x - self.roll * place.y;
+            let going = self.rise + self.pitching * place.x - self.rolling * place.y;
+            wheel.pressed = wheel.ground - above;
+            // At rest a quarter of the weight is on it.
+            let rest = GRAVITY / SPRING;
+            let force = if wheel.pressed < -rest {
+                0.0
+            } else {
+                let mut force = SPRING * (wheel.pressed + rest) - DAMPER * going;
+                if wheel.pressed > TRAVEL {
+                    force +=
+                        (wheel.pressed - TRAVEL) * SPRING * 8.0 - going.min(0.0) * DAMPER * 2.0;
+                    hardest = hardest.max(-going);
+                }
+                force.clamp(0.0, 12.0 * GRAVITY)
+            };
+            wheel.load = force / GRAVITY;
+            wheel.pressed = wheel.pressed.clamp(-rest, TRAVEL + 0.06);
+            lift += force / 4.0;
+            nose += force / 4.0 * place.x;
+            lean -= force / 4.0 * place.y;
+        }
+        // The weight is above the ground the tyres push on.
+        nose += self.pushed.x * WEIGHT_AT;
+        lean -= self.pushed.y * WEIGHT_AT;
+        self.rise += lift * part;
+        self.pitching += nose / PITCH_INERTIA * part;
+        self.rolling += lean / ROLL_INERTIA * part;
+        self.height += self.rise * part;
+        self.pitch = (self.pitch + self.pitching * part).clamp(-0.7, 0.7);
+        self.roll = (self.roll + self.rolling * part).clamp(-0.6, 0.6);
+        // Nothing turns over, and nothing rocks for ever.
+        self.pitching *= 1.0 - 1.2 * part;
+        self.rolling *= 1.0 - 1.8 * part;
+        if hardest > 1.6 {
+            bumps.push(Bump::Ground(hardest));
+        }
+    }
+
+    /// Left alone and nearly still it stops, on a slope too.
+    fn rest(&mut self, pedals: &Pedals) {
+        let idle = pedals.gas.get() == 0.0 || pedals.hand_brake;
+        if idle && self.velocity.length() < 0.35 && self.wheels.iter().all(Wheel::is_down) {
+            self.velocity = Vec2::ZERO;
+            self.spin = 0.0;
+        }
+    }
+
+    /// Where the eyes of who drives are, ahead, to the right and up from the
+    /// bottom of the wheels.
+    pub const EYES: (f32, f32, f32) = (-0.12, -0.36, 1.24);
+
+    /// How far this part of the way to another state of the same car: for who
+    /// draws between two steps.
+    #[must_use]
+    pub fn towards(&self, next: &Self, part: f32) -> Pose {
+        let turned = |a: f32, b: f32| a + wrap_angle(b - a) * part;
+        let of = |index: usize| WheelPose {
+            turn: turned(self.wheels[index].turn, next.wheels[index].turn),
+            pressed: lerp(self.wheels[index].pressed, next.wheels[index].pressed, part),
+        };
+        Pose {
+            at: self.at.lerp(next.at, part),
+            height: lerp(self.height, next.height, part),
+            yaw: turned(self.yaw, next.yaw),
+            pitch: lerp(self.pitch, next.pitch, part),
+            roll: lerp(self.roll, next.roll, part),
+            steer: lerp(self.steer, next.steer, part),
+            wheels: [of(0), of(1), of(2), of(3)],
+        }
+    }
+}
+
+/// How a car is seen.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Pose {
+    /// Its middle, on the plan.
+    pub at: Vec2,
+    /// The bottom of its wheels, above the sea.
+    pub height: f32,
+    /// Where it looks.
+    pub yaw: f32,
+    /// Nose up.
+    pub pitch: f32,
+    /// Leaning to the right.
+    pub roll: f32,
+    /// How far the front wheels are turned to the right.
+    pub steer: f32,
+    /// The wheels, in the order of [`WHEELS`].
+    pub wheels: [WheelPose; 4],
+}
+
+/// How a wheel is seen.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct WheelPose {
+    /// How far it has turned.
+    pub turn: f32,
+    /// How much higher than at rest it is under the body.
+    pub pressed: f32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures;
+    use crate::units::TICK_RATE;
+
+    const KMH: f32 = 1.0 / 3.6;
+
+    fn drive(world: &World, car: &mut Car, pedals: Pedals, seconds: f32) -> Vec<Bump> {
+        let mut bumps = Vec::new();
+        for _ in 0..(seconds * TICK_RATE as f32) as u32 {
+            car.step(world, &pedals, &mut bumps);
+        }
+        bumps
+    }
+
+    fn gas(gas: f32) -> Pedals {
+        Pedals {
+            gas: Axis::clamped(gas),
+            ..Pedals::default()
+        }
+    }
+
+    fn steer(gas: f32, steer: f32) -> Pedals {
+        Pedals {
+            gas: Axis::clamped(gas),
+            steer: Axis::clamped(steer),
+            ..Pedals::default()
+        }
+    }
+
+    /// Steps until something is true, in seconds.
+    fn until(
+        world: &World,
+        car: &mut Car,
+        pedals: Pedals,
+        mut done: impl FnMut(&Car) -> bool,
+    ) -> f32 {
+        let mut steps = 0;
+        while !done(car) && steps < 60 * TICK_RATE {
+            car.step(world, &pedals, &mut Vec::new());
+            steps += 1;
+        }
+        steps as f32 / TICK_RATE as f32
+    }
+
+    #[test]
+    fn it_stands_still_until_somebody_drives() {
+        let world = fixtures::plain();
+        let mut car = Car::parked(&world, Vec2::ZERO, 0.0);
+        let bumps = drive(&world, &mut car, Pedals::default(), 3.0);
+        assert_eq!((car.at(), car.velocity()), (Vec2::ZERO, Vec2::ZERO));
+        assert!(car.height().abs() < 0.01 && car.pitch().abs() < 0.005);
+        assert!(bumps.is_empty() && car.wheels().iter().all(Wheel::is_down));
+    }
+
+    #[test]
+    fn it_goes_and_stops_like_a_car() {
+        let world = fixtures::plain();
+        let mut car = Car::parked(&world, Vec2::new(0.0, -2000.0), 0.0);
+        let hundred = until(&world, &mut car, gas(1.0), |car| car.speed() >= 100.0 * KMH);
+        assert!((7.0..13.0).contains(&hundred), "0-100 in {hundred} s");
+        let from = car.at();
+        until(&world, &mut car, gas(-1.0), |car| car.speed() < 0.5);
+        let braked = car.at().distance(from);
+        assert!((34.0..55.0).contains(&braked), "100-0 in {braked} m");
+        drive(&world, &mut car, gas(1.0), 45.0);
+        let top = car.speed() / KMH;
+        assert!((150.0..185.0).contains(&top), "{top} km/h");
+        assert!(car.at().x.abs() < 0.5, "straight");
+        assert_eq!(car.gear().0, 5);
+    }
+
+    #[test]
+    fn it_backs_with_the_pedal_that_brakes() {
+        let world = fixtures::plain();
+        let mut car = Car::parked(&world, Vec2::ZERO, 0.0);
+        drive(&world, &mut car, gas(-1.0), 5.0);
+        assert!(car.is_reversing() && car.speed() > -BACKWARDS - 0.5);
+        assert!(car.at().y < -15.0);
+    }
+
+    #[test]
+    fn it_turns_in_a_street_and_does_not_spin() {
+        let world = fixtures::plain();
+        // Slowly, all the way round: a circle of eleven metres or so.
+        let mut car = Car::parked(&world, Vec2::ZERO, 0.0);
+        let (mut low, mut high) = (Vec2::MAX, Vec2::MIN);
+        for _ in 0..30 * TICK_RATE {
+            let gas = if car.speed() < 2.5 { 0.3 } else { 0.0 };
+            car.step(&world, &steer(gas, 1.0), &mut Vec::new());
+            (low, high) = (low.min(car.at()), high.max(car.at()));
+        }
+        let wide = (high - low).max_element();
+        assert!((7.0..11.5).contains(&wide), "{wide} m from side to side");
+        assert!(high.x > 5.0, "to the right");
+        // Fast, the wheel thrown to one side: it turns, and stays on its way.
+        for speed in [50.0, 90.0, 130.0] {
+            let mut car = Car::parked(&world, Vec2::new(0.0, -1500.0), 0.0);
+            until(&world, &mut car, gas(1.0), |car| car.speed() >= speed * KMH);
+            let mut worst = 0.0_f32;
+            for _ in 0..3 * TICK_RATE {
+                car.step(&world, &steer(0.4, 1.0), &mut Vec::new());
+                let aside = car.velocity().dot(right_of(facing(car.yaw())));
+                worst = worst.max(atan2(aside.abs(), car.speed()));
+            }
+            assert!(worst < 0.35, "{speed} km/h: {worst} rad sideways");
+            assert!(car.speed() > 8.0);
+        }
+    }
+
+    #[test]
+    fn the_hand_brake_turns_it_round() {
+        let world = fixtures::plain();
+        let mut car = Car::parked(&world, Vec2::ZERO, 0.0);
+        until(&world, &mut car, gas(1.0), |car| car.speed() >= 60.0 * KMH);
+        let pedals = Pedals {
+            hand_brake: true,
+            ..steer(0.0, 1.0)
+        };
+        let (mut slid, mut turned) = (0.0_f32, 0.0);
+        for _ in 0..2 * TICK_RATE {
+            let before = car.yaw();
+            car.step(&world, &pedals, &mut Vec::new());
+            turned -= wrap_angle(car.yaw() - before);
+            slid = slid.max(car.sliding());
+        }
+        // From a right angle to right round, to the right.
+        assert!((1.4..3.6).contains(&turned), "{turned}");
+        assert!(slid > 0.5);
+    }
+
+    #[test]
+    fn walls_stop_it_and_are_heard() {
+        let world = fixtures::world();
+        // Towards the front of the house, from the west, head on and askew.
+        for aside in [0.0, 0.5] {
+            let yaw = -core::f32::consts::FRAC_PI_2 + aside;
+            let mut car = Car::parked(&world, Vec2::new(-12.0, -4.0), yaw);
+            let bumps = drive(&world, &mut car, gas(1.0), 6.0);
+            let hit = |bump: &Bump| matches!(bump, Bump::Wall(speed) if *speed > 4.0);
+            assert!(bumps.iter().any(hit), "{bumps:?}");
+            let nose = car.point(Vec2::new(NOSE, 0.0));
+            assert!(nose.x < 10.15 && car.at().x < 10.0, "{nose}");
+        }
+    }
+
+    #[test]
+    fn a_step_shakes_it_and_a_slope_does_not_move_it() {
+        let world = fixtures::slope(0.12);
+        let mut car = Car::parked(&world, Vec2::ZERO, 0.0);
+        assert!(car.pitch() > 0.1);
+        drive(&world, &mut car, Pedals::default(), 3.0);
+        assert!(car.at().length() < 0.05, "{}", car.at());
+        drive(&world, &mut car, gas(1.0), 3.0);
+        assert!(car.at().y > 8.0 && car.height() > 0.9);
+    }
+
+    #[test]
+    fn the_same_pedals_give_the_same_road() {
+        let world = fixtures::world();
+        let run = || {
+            let mut car = Car::parked(&world, Vec2::new(-20.0, 0.0), 0.3);
+            drive(&world, &mut car, steer(1.0, 0.4), 4.0);
+            drive(&world, &mut car, steer(-1.0, -0.8), 2.0);
+            car
+        };
+        assert_eq!(run(), run());
+    }
+}

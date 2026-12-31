@@ -3,14 +3,17 @@
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+use game_app::domain::car::Pedals;
 use game_app::domain::math::lerp;
 use game_app::domain::units::Axis;
 use game_app::domain::weapon::Gun;
+use game_app::session::Input;
 
 use crate::config::{Choices, ClientConfig};
 use crate::flow::{Asked, Paused, Screen, Session, Step};
 use crate::menu;
 use crate::night::Torch;
+use crate::pad;
 use crate::spyglass::Spyglass;
 
 /// Radians turned per pixel the mouse moves.
@@ -61,12 +64,17 @@ fn play(
     session: Res<Session>,
     choices: Res<Choices>,
     spyglass: Res<Spyglass>,
+    pads: Query<&Gamepad>,
     mut asked: ResMut<Asked>,
     mut torch: ResMut<Torch>,
 ) {
     if paused.is_changed() || paused.0 {
         // The click that ends a pause is not a shot.
         *asked = Asked::default();
+        return;
+    }
+    if session.0.drive().is_some() {
+        drive(&keys, &pads, &mut asked);
         return;
     }
     let push = |more: KeyCode, less: KeyCode| {
@@ -104,6 +112,26 @@ fn play(
     } else if keys.just_pressed(KeyCode::KeyQ) {
         pressed.hands.take = Some(session.0.other_gun());
     }
+}
+
+/// Hands and feet of who drives: keys, or a pad, or both.
+fn drive(keys: &ButtonInput<KeyCode>, pads: &Query<&Gamepad>, asked: &mut Asked) {
+    let either = |keys_of: [KeyCode; 2]| f32::from(u8::from(keys.any_pressed(keys_of)));
+    let pad = pad::driving(pads);
+    let right = either([KeyCode::KeyD, KeyCode::ArrowRight]);
+    let left = either([KeyCode::KeyA, KeyCode::ArrowLeft]);
+    let ahead = either([KeyCode::KeyW, KeyCode::ArrowUp]);
+    let back = either([KeyCode::KeyS, KeyCode::ArrowDown]);
+    asked.held = Input {
+        pedals: Pedals {
+            steer: Axis::clamped(right - left + pad.steer),
+            gas: Axis::clamped(ahead - back + pad.gas),
+            hand_brake: keys.pressed(KeyCode::Space) || pad.hand_brake,
+        },
+        ..Input::default()
+    };
+    asked.pressed.back |=
+        keys.just_pressed(KeyCode::KeyR) || pad::pressed(pads, GamepadButton::East);
 }
 
 /// Keeps the mouse in the window while playing, frees it while waiting.

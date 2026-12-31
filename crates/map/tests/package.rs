@@ -9,6 +9,8 @@ use std::sync::Arc;
 use game_app::scenery::Cover;
 use game_app::session::Session;
 use game_domain::body::{Body, Moves, RADIUS, TALL};
+use game_domain::car::Bump;
+use game_domain::drive::{Drive, DriveEvent};
 use game_domain::matter::Matter;
 use game_domain::mind::Level;
 use game_domain::nav::Footpaths;
@@ -475,4 +477,61 @@ fn the_whole_city_is_walked_once() {
     );
     assert!(downs.iter().sum::<u32>() > 4 && far < 200.0);
     assert!(paths.spots().len() > 200_000 && found > 100);
+}
+
+/// Cars go along the streets of the real city with nobody at the wheel: from
+/// every place one begins at, how far they get, what they hit, and that
+/// nobody falls out of the city.
+#[test]
+#[ignore = "needs the package of the map (GAME_MAP)"]
+fn cars_go_around_the_real_city() {
+    let folder = std::env::var_os("GAME_MAP").expect("GAME_MAP says where the package is");
+    let world = Package(folder.into())
+        .read(&mut |_| ())
+        .expect("the city")
+        .world;
+    let (mut begun, mut driven, mut steps) = (0, 0.0, 0u32);
+    let started = std::time::Instant::now();
+    for place in world.places() {
+        let drive = Drive::from(&world, &place.name, place.seen_from, place.yaw);
+        let Ok(mut drive) = drive else {
+            println!("{}: no street", place.name);
+            continue;
+        };
+        begun += 1;
+        let from = drive.car().at();
+        let (mut events, mut still, mut stuck) = (Vec::new(), 0u32, 0u32);
+        for _ in 0..60 * 60 {
+            let pedals = drive.along_the_street(&world, 12.0);
+            still = if drive.car().speed().abs() < 0.3 {
+                still + 1
+            } else {
+                0
+            };
+            let back = still > 240;
+            if back {
+                (still, stuck) = (0, stuck + 1);
+            }
+            drive.step(&world, &pedals, back, &mut events);
+            steps += 1;
+            let car = drive.car();
+            let ground = world.walkable().terrain().height_at(car.at());
+            assert!(
+                car.height().is_finite() && car.height() > ground - 20.0,
+                "a car fell out of the city at {}",
+                car.at()
+            );
+        }
+        driven += drive.driven();
+        let hard = |event: &&DriveEvent| matches!(event, DriveEvent::Bump(Bump::Wall(speed)) if *speed > 3.0);
+        println!(
+            "{}: from {from:.0}, {:.0} m in a minute, {} hits, stuck {stuck} times",
+            place.name,
+            drive.driven(),
+            events.iter().filter(hard).count(),
+        );
+    }
+    let each = started.elapsed().as_secs_f64() * 1000.0 / f64::from(steps);
+    println!("{begun} cars, {driven:.0} m, {each:.4} ms a step");
+    assert!(begun * 10 >= world.places().len() * 9);
 }

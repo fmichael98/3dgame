@@ -1,11 +1,12 @@
-# 3dgame
+# Ariminum
 
-Un gioco per PC, mouse e tastiera, dentro la mappa 3D del centro storico di
+Un gioco per PC dentro la mappa 3D del centro storico di
 Rimini, di notte. Si gioca contro avversari guidati dal computer, **tutti
-contro tutti** o **a squadre**, o da soli al **poligono**; poi verranno la
-rete, gli zombie, le gare d'auto.
+contro tutti** o **a squadre**, da soli al **poligono**, oppure si gira la
+città in auto con la **guida libera** (tastiera o controller Xbox); poi
+verranno la rete, gli zombie, le gare d'auto.
 
-La mappa la costruisce un'altra repo (`fmichael98/rimini`); qui si usa il suo
+La mappa la costruisce un'altra repo (`fmichael98/Rimini3D`); qui si usa il suo
 **pacchetto** e non si modifica mai.
 
 - Provarlo: [`docs/PROVARE.md`](docs/PROVARE.md)

@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 use bevy::prelude::*;
+use game_app::domain::car::{Car, Pose};
 use game_app::domain::fighter::Fighter;
 use game_app::domain::math::{lerp, wrap_angle};
 use game_app::domain::nav::Footpaths;
@@ -144,6 +145,7 @@ pub struct Seen {
     before: Eyes,
     now: Eyes,
     people: Vec<(Stand, Stand)>,
+    car: Option<(Car, Car)>,
 }
 
 impl Seen {
@@ -164,6 +166,12 @@ impl Seen {
         before.between(now, part.clamp(0.0, 1.0))
     }
 
+    /// The car, if one drives, this part of the way.
+    pub fn car(&self, part: f32) -> Option<Pose> {
+        let (before, now) = self.car.as_ref()?;
+        Some(before.towards(now, part.clamp(0.0, 1.0)))
+    }
+
     /// Everything as it is now, at the beginning of a game.
     fn at_rest(session: &session::Session) -> Self {
         let eyes = eyes_of(session);
@@ -172,6 +180,7 @@ impl Seen {
             before: eyes,
             now: eyes,
             people: session.fighters().iter().map(here).collect(),
+            car: car_of(session).map(|car| (car.clone(), car)),
         }
     }
 
@@ -182,6 +191,9 @@ impl Seen {
         for (before, now) in &mut self.people {
             *before = *now;
         }
+        if let Some((before, now)) = &mut self.car {
+            before.clone_from(now);
+        }
     }
 
     fn follow(&mut self, session: &session::Session) {
@@ -189,12 +201,22 @@ impl Seen {
             *before = *now;
             *now = Stand::of(fighter);
         }
+        if let (Some((before, now)), Some(car)) = (&mut self.car, car_of(session)) {
+            // Put back on the road, it does not fly there.
+            let jumped = car.at().distance_squared(now.at()) > 9.0;
+            *before = if jumped { car.clone() } else { now.clone() };
+            *now = car;
+        }
         let now = eyes_of(session);
         // Being put somewhere else is not a movement to smooth out.
         let jumped = now.at.distance_squared(self.now.at) > 4.0;
         self.before = if jumped { now } else { self.now };
         self.now = now;
     }
+}
+
+fn car_of(session: &session::Session) -> Option<Car> {
+    session.drive().map(|drive| drive.car().clone())
 }
 
 fn eyes_of(session: &session::Session) -> Eyes {
@@ -283,6 +305,7 @@ mod tests {
             before: eyes(1.0),
             now: eyes(1.1),
             people: vec![(stand(4.0), stand(4.2))],
+            car: None,
         };
         seen.rest();
         for part in [0.0, 0.4, 0.99] {
@@ -301,6 +324,7 @@ mod tests {
             before: eyes(1.0),
             now: eyes(3.0),
             people: Vec::new(),
+            car: None,
         };
         assert_eq!(seen.between(0.5).at.x, 2.0);
         assert_eq!(seen.between(7.0).at.x, 3.0);

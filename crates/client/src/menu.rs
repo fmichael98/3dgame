@@ -22,6 +22,7 @@ use crate::config::{Choices, ClientConfig};
 use crate::flow::{self, Arenas, CityPaths, MapOrigin, Paused, Screen, Session, Step, Town};
 use crate::look::{Fonts, key_cap, palette, written};
 use crate::minimap::{Paper, Sheet};
+use crate::pad;
 use crate::scene;
 use crate::text;
 
@@ -293,6 +294,7 @@ fn open(mut page: ResMut<Page>, mut chosen: ResMut<Chosen>) {
 /// Esc, or another window in front: the game waits.
 fn pause(
     keys: Res<ButtonInput<KeyCode>>,
+    pads: Query<&Gamepad>,
     config: Res<ClientConfig>,
     window: Single<&Window, With<PrimaryWindow>>,
     mut page: ResMut<Page>,
@@ -301,7 +303,8 @@ fn pause(
 ) {
     if *page == Page::None && config.capture.is_none() {
         // The frame in which the page opens does nothing else.
-        if keys.just_pressed(KeyCode::Escape) || !window.focused {
+        let asked = keys.just_pressed(KeyCode::Escape) || pad::pressed(&pads, GamepadButton::Start);
+        if asked || !window.focused {
             *page = Page::Pause;
             chosen.line = 0;
         }
@@ -309,9 +312,40 @@ fn pause(
     paused.set_if_neq(Paused(*page != Page::None));
 }
 
+/// What keys and pad ask of a page in a frame.
+#[derive(Debug)]
+struct Hand {
+    /// Lines down (+) or up (−).
+    down: i32,
+    /// Steps to the right (+) or to the left (−).
+    aside: i32,
+    done: bool,
+    back: bool,
+}
+
+impl Hand {
+    fn now(keys: &ButtonInput<KeyCode>, pads: &Query<&Gamepad>, stick: &mut IVec2) -> Self {
+        let flick = pad::flicked(pads, stick);
+        let key = |of: [KeyCode; 2]| i32::from(keys.any_just_pressed(of));
+        let down = key([KeyCode::ArrowDown, KeyCode::KeyS]);
+        let up = key([KeyCode::ArrowUp, KeyCode::KeyW]);
+        let right = key([KeyCode::ArrowRight, KeyCode::KeyD]);
+        let left = key([KeyCode::ArrowLeft, KeyCode::KeyA]);
+        let done = [KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Space];
+        let back = [GamepadButton::East, GamepadButton::Start];
+        Self {
+            down: down - up - flick.y,
+            aside: right - left + flick.x,
+            done: keys.any_just_pressed(done) || pad::pressed(pads, GamepadButton::South),
+            back: keys.just_pressed(KeyCode::Escape)
+                || back.into_iter().any(|button| pad::pressed(pads, button)),
+        }
+    }
+}
+
 /// Reads mouse and keys, and does what they ask.
 fn choose(
-    keys: Res<ButtonInput<KeyCode>>,
+    (keys, pads): (Res<ButtonInput<KeyCode>>, Query<&Gamepad>),
     screen: Res<State<Screen>>,
     lines: Query<(Ref<Hovered>, &Item)>,
     pressed: Query<(Option<&Item>, Option<&Arrow>), Added<Pressed>>,
@@ -326,8 +360,10 @@ fn choose(
     mut next: ResMut<NextState<Screen>>,
     mut commands: Commands,
     mut exit: MessageWriter<AppExit>,
-    mut games: Local<u64>,
+    mut kept_in_mind: Local<(u64, IVec2)>,
 ) {
+    // How many games were begun, and where the stick was.
+    let (games, stick) = &mut *kept_in_mind;
     let items = page.items();
     if items.is_empty() || page.is_changed() {
         return;
@@ -351,24 +387,17 @@ fn choose(
             asked = Some(Ask::Do(*item));
         }
     }
+    let hand = Hand::now(&keys, &pads, stick);
     let count = items.len();
-    if keys.any_just_pressed([KeyCode::ArrowDown, KeyCode::KeyS]) {
-        chosen.line = (chosen.line + 1) % count;
-    }
-    if keys.any_just_pressed([KeyCode::ArrowUp, KeyCode::KeyW]) {
-        chosen.line = (chosen.line + count - 1) % count;
-    }
+    chosen.line = (chosen.line as i32 + hand.down).rem_euclid(count as i32) as usize;
     let item = items[chosen.line.min(count - 1)];
-    if keys.any_just_pressed([KeyCode::ArrowRight, KeyCode::KeyD]) {
-        asked = Some(Ask::Turn(item, 1));
+    if hand.aside != 0 {
+        asked = Some(Ask::Turn(item, hand.aside));
     }
-    if keys.any_just_pressed([KeyCode::ArrowLeft, KeyCode::KeyA]) {
-        asked = Some(Ask::Turn(item, -1));
-    }
-    if keys.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter, KeyCode::Space]) {
+    if hand.done {
         asked = Some(Ask::Do(item));
     }
-    if keys.just_pressed(KeyCode::Escape) {
+    if hand.back {
         asked = match *page {
             Page::Main | Page::None => None,
             Page::Pause => Some(Ask::Do(Item::Resume)),
@@ -677,7 +706,7 @@ fn first_part(credits: &str) -> &str {
 
 fn credits(sheet: &mut ChildSpawnerCommands<'_>, fonts: &Fonts, origin: &MapOrigin) {
     let map = format!(
-        "Mappa: fmichael98/rimini {} · {}",
+        "Mappa: fmichael98/Rimini3D {} · {}",
         origin.0.commit, origin.0.date
     );
     sheet.spawn(written(&fonts.body, 17.0, palette::AMBER, &map));
