@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use game_app::scenery::Cover;
 use game_app::session::Session;
 use game_domain::body::{Body, Moves, RADIUS, TALL};
 use game_domain::matter::Matter;
@@ -103,7 +104,11 @@ impl Drawing {
             "primitives": [{
                 "attributes": {"POSITION": positions, "NORMAL": normals, "TEXCOORD_0": uvs},
                 "indices": self.accessors.len() - 1,
-                "material": usize::from(matter == "foliage"),
+                "material": match matter {
+                    "foliage" => 1,
+                    _ if name.contains("stains") => 2,
+                    _ => 0,
+                },
             }],
         }));
         if matter != "foliage" {
@@ -130,6 +135,7 @@ impl Drawing {
             "materials": [
                 {"name": "slabs", "pbrMetallicRoughness": look},
                 {"name": "fronds", "alphaMode": "MASK", "doubleSided": true, "pbrMetallicRoughness": look},
+                {"name": "stains", "alphaMode": "BLEND", "pbrMetallicRoughness": look},
             ],
             "images": [{"bufferView": 0, "mimeType": "image/png"}], "textures": [{"source": 0}],
         }))
@@ -188,6 +194,7 @@ fn invented(name: &str, format: u32) -> PathBuf {
     let mut city = Drawing::new();
     city.pane("e00n00_slabs_paving", "paving", (0.0, 0.0), 60.0, 1.0);
     city.pane("e00n00_slabs_moonstone", "moonstone", (0.0, 0.0), 2.0, 5.0);
+    city.pane("e00n00_stains_paving", "paving", (0.0, 0.0), 60.0, 1.1);
     city.pane("e40n00_grass_earth", "earth", (0.0, 0.0), 7000.0, 0.0);
     city.pane("chioma000_fronds_foliage", "foliage", (0.0, 0.0), 1.0, 0.0);
     city.tree(0, (10.0, 5.0));
@@ -206,7 +213,7 @@ fn a_package_becomes_a_city_to_play_in() {
     assert_eq!(city.origin.commit, "abc1234");
 
     let scenery = &city.scenery;
-    assert_eq!((scenery.pieces.len(), scenery.surfaces.len()), (3, 2));
+    assert_eq!((scenery.pieces.len(), scenery.surfaces.len()), (4, 3));
     assert_eq!(
         (scenery.crowns.len(), scenery.trees.len(), scenery.leaves),
         (1, 2, Some(1))
@@ -214,11 +221,12 @@ fn a_package_becomes_a_city_to_play_in() {
     assert_eq!(scenery.trees[1].at, Vec3::new(-10.0, 3.0, -5.0));
     assert_eq!((scenery.far_from, scenery.towards_sun), (70.0, Vec3::Y));
     assert_eq!(scenery.pictures[0].levels, 2);
-    assert!(scenery.surfaces[1].cut_out && !scenery.surfaces[0].cut_out);
+    let covers: Vec<Cover> = scenery.surfaces.iter().map(|one| one.cover).collect();
+    assert_eq!(covers, [Cover::Whole, Cover::CutOut, Cover::Film]);
     // A matter the game does not know yet is still something.
     assert_eq!(scenery.pieces[1].matter, Matter::Other);
 
-    // The lawn up to the horizon and the leaves stop no shot.
+    // The lawn up to the horizon, the leaves and the dirt stop no shot.
     let solid = city.world.solid();
     assert_eq!(solid.triangles(), 4);
     let down = |east: f32| Ray::new(Vec3::new(east, 9.0, -5.0), -Vec3::Y).expect("a ray");

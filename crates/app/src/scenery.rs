@@ -14,7 +14,7 @@ pub struct Mesh {
     pub normals: Vec<[f32; 3]>,
     /// Texture coordinates: one unit is one repetition.
     pub uvs: Vec<[f32; 2]>,
-    /// The tint of each corner (linear, opaque); empty when all are white.
+    /// The tint of each corner (linear; opaque but in a film); empty when all are white.
     pub tints: Vec<[u8; 4]>,
     /// Triangles, counter-clockwise from outside.
     pub indices: Vec<u32>,
@@ -40,6 +40,8 @@ pub enum Content {
     Colour,
     /// The same with holes: the opacity says where.
     CutOut,
+    /// The same as a veil: the opacity says how much it covers.
+    Film,
     /// Numbers: relief, or occlusion with roughness.
     Data,
 }
@@ -58,6 +60,18 @@ pub struct Picture {
     pub pixels: Vec<u8>,
 }
 
+/// How much of what is behind a surface is seen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cover {
+    /// Nothing.
+    Whole,
+    /// Leaves: holes where the colour is transparent, two sides.
+    CutOut,
+    /// A veil of dirt a finger in front of a wall: its picture times its
+    /// tints. It has no body: no shadow, and no shot ends on it.
+    Film,
+}
+
 /// How a surface looks.
 #[derive(Debug, Clone)]
 pub struct Surface {
@@ -73,8 +87,8 @@ pub struct Surface {
     pub relief: Option<usize>,
     /// Red: occlusion; green: roughness; blue: metal.
     pub occlusion_roughness: Option<usize>,
-    /// Leaves: holes where the colour is transparent, two sides.
-    pub cut_out: bool,
+    /// How much of what is behind it is seen.
+    pub cover: Cover,
 }
 
 /// The crown of a kind of tree, for who is near and for who is far.

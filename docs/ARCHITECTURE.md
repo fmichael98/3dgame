@@ -64,6 +64,7 @@ ciò che servirà al server. C'è un test che lo controlla.
 | `range::Phase` | un punteggio senza una prova, un conto alla rovescia dopo la fine |
 | `target::Pose` | colpire un bersaglio a terra |
 | `body::Gait` | correre abbassati |
+| `scenery::Cover` | una superficie insieme forata e a velo |
 | `fighter::Vitals` | essere a terra con della vita, o in piedi senza |
 | `settings::Dial` | un'impostazione fuori scala |
 
