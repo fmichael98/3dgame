@@ -125,7 +125,7 @@ fn set_up(
     };
     let paints = Paints {
         plain: materials.add(painted(Color::srgb(0.88, 0.3, 0.08), 0.0)),
-        hit: materials.add(painted(Color::srgb(1.0, 0.9, 0.8), 9000.0)),
+        hit: materials.add(painted(Color::srgb(1.0, 0.9, 0.8), 1.6)),
     };
     let iron = materials.add(StandardMaterial {
         base_color: Color::srgb(0.16, 0.165, 0.17),

@@ -70,8 +70,8 @@ impl Finish {
             },
             Self::Dot => StandardMaterial {
                 base_color: Color::BLACK,
-                // Seen in full sun: as bright as what is behind it.
-                emissive: LinearRgba::rgb(160_000.0, 4_000.0, 2_000.0),
+                // Straight to the screen, whatever the exposure: 1 is white.
+                emissive: LinearRgba::rgb(14.0, 0.5, 0.25),
                 ..default()
             },
         }

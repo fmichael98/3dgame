@@ -12,6 +12,7 @@ use game_app::domain::weapon::{Doing, Gun, Report};
 use game_app::session::Event;
 
 use crate::city::TowardsSun;
+use crate::config::Hour;
 use crate::flow::{Asked, Happened, Screen, Seen, Session, Step};
 use crate::models::{self, Finish};
 use crate::scene;
@@ -20,6 +21,8 @@ use crate::scene;
 pub const SMALL: f32 = 0.25;
 /// How dark the gun gets where the sun does not reach.
 const SHADE: f32 = 0.3;
+/// Its colours at night, when it would be a black hole in the picture.
+const NIGHT: f32 = 2.6;
 
 /// What holds the gun.
 #[derive(Component, Debug)]
@@ -64,7 +67,8 @@ struct Liveliness {
 struct Looks {
     parts: Vec<(Handle<StandardMaterial>, LinearRgba)>,
     dot: Handle<StandardMaterial>,
-    sunlit: f32,
+    /// What its colours are multiplied by.
+    light: f32,
 }
 
 /// Where the muzzle was drawn in the last frame, in the world.
@@ -160,13 +164,14 @@ fn hang(
     commands.insert_resource(Looks {
         parts: lit.collect(),
         dot: look(Finish::Dot),
-        sunlit: 1.0,
+        light: 1.0,
     });
 }
 
 /// In the shade the gun is dark; the red dot is seen only behind the sight.
 fn light_up(
     session: Res<Session>,
+    hour: Res<Hour>,
     sun: Res<TowardsSun>,
     time: Res<Time>,
     mut looks: ResMut<Looks>,
@@ -176,14 +181,18 @@ fn light_up(
     let eye = session.0.body().eye();
     let reached = Ray::new(eye, sun.0)
         .is_none_or(|ray| session.0.world().solid().first_hit(&ray, 250.0).is_none());
-    let wanted = f32::from(u8::from(reached));
-    let before = looks.sunlit;
-    looks.sunlit += (wanted - before) * (10.0 * time.delta_secs()).min(1.0);
-    if (looks.sunlit - wanted).abs() < 0.005 {
-        looks.sunlit = wanted;
+    let wanted = match *hour {
+        Hour::Night => NIGHT,
+        Hour::Day if reached => 1.0,
+        Hour::Day => SHADE,
+    };
+    let before = looks.light;
+    looks.light += (wanted - before) * (10.0 * time.delta_secs()).min(1.0);
+    if (looks.light - wanted).abs() < 0.005 {
+        looks.light = wanted;
     }
-    if (looks.sunlit - before).abs() > f32::EPSILON {
-        let light = SHADE + (1.0 - SHADE) * looks.sunlit;
+    if (looks.light - before).abs() > f32::EPSILON {
+        let light = looks.light;
         for (part, colour) in &looks.parts {
             if let Some(mut material) = materials.get_mut(part) {
                 let LinearRgba {

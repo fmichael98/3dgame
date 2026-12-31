@@ -9,6 +9,7 @@ use game_app::domain::weapon::Gun;
 
 use crate::config::ClientConfig;
 use crate::flow::{Asked, Paused, Screen, Session, Step};
+use crate::night::Torch;
 
 /// Radians turned per pixel the mouse moves.
 const MOUSE_TURN: f32 = 0.0019;
@@ -82,6 +83,7 @@ fn play(
     paused: Res<Paused>,
     session: Res<Session>,
     mut asked: ResMut<Asked>,
+    mut torch: ResMut<Torch>,
 ) {
     if paused.is_changed() || paused.0 {
         // The click that ends a pause is not a shot.
@@ -109,6 +111,9 @@ fn play(
     pressed.hands.reload |= keys.just_pressed(KeyCode::KeyR);
     pressed.start |= keys.just_pressed(KeyCode::KeyE);
     pressed.back |= keys.just_pressed(KeyCode::KeyT);
+    if keys.just_pressed(KeyCode::KeyF) {
+        torch.0 = !torch.0;
+    }
     if keys.just_pressed(KeyCode::Digit1) {
         pressed.hands.take = Some(Gun::Corso);
     } else if keys.just_pressed(KeyCode::Digit2) {

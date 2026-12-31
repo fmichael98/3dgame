@@ -394,6 +394,7 @@ mod tests {
         let world = fixtures::world();
         let far = Place {
             name: "Mare".to_owned(),
+            kind: crate::world::PlaceKind::Other,
             at: Vec2::splat(9000.0),
             seen_from: Vec2::splat(9010.0),
             yaw: 0.0,

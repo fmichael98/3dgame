@@ -17,18 +17,45 @@ use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages};
 use bevy::tasks::ComputeTaskPool;
 use game_app::domain::matter::Matter;
-use game_app::scenery::{self, Content, Picture, Scenery, Surface, Tree};
+use game_app::domain::rng::DetRng;
+use game_app::scenery::{self, Content, Lamp, Picture, Scenery, Surface, Tree};
+
+use crate::night::{self, HourlyLooks, Lamps, PaintedSky};
 
 /// From how far a tree is a dot and is not drawn, in metres.
 const NO_CROWNS: f32 = 1500.0;
 /// Pictures repeated more times than this keep whole coordinates.
 const MOST_REPEATED: f32 = 48.0;
 
+/// How far a piece of the city is worth drawing.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CityPiece {
+    /// Walls, roofs, ground.
+    Large,
+    /// Railings, shutters, beams: dots from afar.
+    Fine,
+}
+
+/// How rooms with somebody in shine at night: lamps, candles, a screen.
+const SHINES: [LinearRgba; 3] = [
+    LinearRgba::rgb(1.55, 0.86, 0.34),
+    LinearRgba::rgb(1.35, 0.98, 0.58),
+    LinearRgba::rgb(0.42, 0.62, 0.95),
+];
+/// Which part of the windows is lit, and of the shop fronts.
+const AWAKE: f32 = 0.3;
+const OPEN: f32 = 0.42;
+
 /// A piece ready for the renderer.
 #[derive(Debug)]
 pub struct Dressed {
     surface: usize,
     mesh: Mesh,
+    size: CityPiece,
+    /// Panes with a light behind, as a place in [`SHINES`].
+    shine: Option<usize>,
+    /// One walks on it: by night it is wet.
+    paved: bool,
     /// Flat ground shades nothing.
     casts_shadow: bool,
 }
@@ -45,9 +72,13 @@ pub struct Prepared {
     crowns: Vec<[Mesh; 2]>,
     surfaces: Vec<Surface>,
     pictures: Vec<Image>,
+    /// For each surface with panes, what shines of it.
+    rooms: Vec<(usize, Option<Image>)>,
     leaves: Option<usize>,
     far_from: f32,
     towards_sun: Vec3,
+    lamps: Vec<Lamp>,
+    sky: PaintedSky,
 }
 
 /// Which way the sun is, as the map suggests.
@@ -148,21 +179,128 @@ fn image_of(picture: Picture) -> Image {
     image
 }
 
+/// The first corner of the pane a corner belongs to.
+fn root(first: &mut [u32], mut corner: u32) -> u32 {
+    while first[corner as usize] != corner {
+        first[corner as usize] = first[first[corner as usize] as usize];
+        corner = first[corner as usize];
+    }
+    corner
+}
+
+/// Divides the panes of a mesh among those in the dark and those with a
+/// light behind: the triangles that share corners are one pane, and where it
+/// is decides. The same window is lit every night.
+fn lit_panes(mesh: &scenery::Mesh, part: f32) -> [Vec<u32>; 1 + SHINES.len()] {
+    // Each corner points to another of its pane, down to the first.
+    let mut first: Vec<u32> = (0..mesh.positions.len() as u32).collect();
+    let (triangles, _) = mesh.indices.as_chunks::<3>();
+    for [a, b, c] in triangles {
+        for other in [b, c] {
+            let (one, other) = (root(&mut first, *a), root(&mut first, *other));
+            first[one.max(other) as usize] = one.min(other);
+        }
+    }
+    let mut kinds: [Vec<u32>; 1 + SHINES.len()] = Default::default();
+    for triangle in triangles {
+        let place = mesh.positions[root(&mut first, triangle[0]) as usize];
+        // Decimetres: the last digits of a position do not change its fate.
+        let [x, y, z] = place.map(|part| (part * 10.0).round() as i64 as u64);
+        let mut rng = DetRng::new(x ^ y.rotate_left(21) ^ z.rotate_left(42));
+        let kind = if rng.unit() < part {
+            // Nearly all are warm; now and then a screen.
+            [1, 1, 1, 2, 2, 2, 2, 3][(rng.unit() * 7.99) as usize]
+        } else {
+            0
+        };
+        kinds[kind].extend(triangle);
+    }
+    kinds
+}
+
+/// Only some triangles of a mesh, with the corners they need.
+fn only(mesh: &scenery::Mesh, indices: &[u32]) -> scenery::Mesh {
+    let mut places = vec![u32::MAX; mesh.positions.len()];
+    let mut out = scenery::Mesh::default();
+    for index in indices {
+        let at = *index as usize;
+        if places[at] == u32::MAX {
+            places[at] = out.positions.len() as u32;
+            out.positions.push(mesh.positions[at]);
+            out.normals.push(mesh.normals[at]);
+            out.uvs.push(mesh.uvs[at]);
+            if let Some(tint) = mesh.tints.get(at) {
+                out.tints.push(*tint);
+            }
+        }
+        out.indices.push(places[at]);
+    }
+    out
+}
+
+/// What shines of a window: its panes, which its picture paints dark, with
+/// something like a curtain; not its frame.
+fn room_of(picture: &Picture) -> Picture {
+    let mut room = picture.clone();
+    let (mut start, mut side) = (0, picture.size as usize);
+    for _ in 0..picture.levels {
+        let end = (start + side * side * 4).min(room.pixels.len());
+        let (pixels, _) = room.pixels[start..end].as_chunks_mut::<4>();
+        for (at, pixel) in pixels.iter_mut().enumerate() {
+            let light = pixel[..3].iter().map(|part| f32::from(*part)).sum::<f32>() / 765.0;
+            let pane = ((0.62 - light) * 5.0).clamp(0.0, 1.0);
+            let (x, y) = (
+                (at % side) as f32 / side as f32,
+                (at / side) as f32 / side as f32,
+            );
+            let folds = 0.86 + 0.14 * (x * 61.0).sin() * (x * 23.0 + 1.0).sin();
+            let shade = (1.0 - (y - 0.45).abs() * 0.6) * folds;
+            let value = (pane * shade * 255.0) as u8;
+            *pixel = [value, value, value, 255];
+        }
+        start = end;
+        side = (side / 2).max(1);
+    }
+    room
+}
+
 /// Does the heavy work. Slow: call it from a thread of its own.
 pub fn prepare(scenery: Scenery) -> Prepared {
     let triangles = scenery.triangles();
     let pool = ComputeTaskPool::get();
-    let pieces = pool.scope(|scope| {
-        for piece in scenery.pieces {
-            scope.spawn(async move {
-                Dressed {
-                    surface: piece.surface,
-                    casts_shadow: !is_flat_ground(&piece),
-                    mesh: dress(piece.mesh),
-                }
-            });
-        }
-    });
+    let surfaces = &scenery.surfaces;
+    let pieces = pool
+        .scope(|scope| {
+            for piece in scenery.pieces {
+                let name = surfaces
+                    .get(piece.surface)
+                    .map_or("", |surface| surface.name.as_str());
+                let size = match name {
+                    "metal" | "shutter" | "wood" => CityPiece::Fine,
+                    _ => CityPiece::Large,
+                };
+                let awake = match name {
+                    "window" => AWAKE,
+                    "glass" => OPEN,
+                    _ => 0.0,
+                };
+                scope.spawn(async move { dress_piece(piece, size, awake) });
+            }
+        })
+        .into_iter()
+        .flatten()
+        .collect();
+    let rooms = scenery
+        .surfaces
+        .iter()
+        .enumerate()
+        .filter(|(_, surface)| matches!(surface.name.as_str(), "window" | "glass"))
+        .map(|(index, surface)| {
+            let picture = surface.colour.filter(|_| surface.name == "window");
+            let picture = picture.and_then(|picture| scenery.pictures.get(picture));
+            (index, picture.map(|picture| image_of(room_of(picture))))
+        })
+        .collect();
     let crowns = pool.scope(|scope| {
         for crown in scenery.crowns {
             scope.spawn(async move { [dress(crown.near), dress(crown.far)] });
@@ -172,13 +310,40 @@ pub fn prepare(scenery: Scenery) -> Prepared {
         pieces,
         crowns,
         triangles,
+        rooms,
         trees: scenery.trees,
         surfaces: scenery.surfaces,
         pictures: scenery.pictures.into_iter().map(image_of).collect(),
         leaves: scenery.leaves,
         far_from: scenery.far_from,
         towards_sun: scenery.towards_sun,
+        lamps: scenery.lamps,
+        sky: night::paint_sky(),
     }
+}
+
+/// A piece of the package, whole, or divided by who is awake behind it.
+fn dress_piece(piece: scenery::Piece, size: CityPiece, awake: f32) -> Vec<Dressed> {
+    let casts_shadow = !is_flat_ground(&piece);
+    let paved = matches!(piece.matter, Matter::Paving | Matter::Asphalt);
+    let surface = piece.surface;
+    let whole = |mesh, shine| Dressed {
+        surface,
+        mesh: dress(mesh),
+        size,
+        shine,
+        paved,
+        casts_shadow,
+    };
+    if awake <= 0.0 {
+        return vec![whole(piece.mesh, None)];
+    }
+    lit_panes(&piece.mesh, awake)
+        .iter()
+        .enumerate()
+        .filter(|(_, indices)| !indices.is_empty())
+        .map(|(kind, indices)| whole(only(&piece.mesh, indices), kind.checked_sub(1)))
+        .collect()
 }
 
 /// The material of a surface: the package says colour, relief and
@@ -239,13 +404,55 @@ pub fn spawn(
         .iter()
         .map(|surface| materials.add(material_of(surface, &pictures)))
         .collect();
-    commands.insert_resource(TowardsSun(prepared.towards_sun));
-    for piece in prepared.pieces {
-        let Some(look) = looks.get(piece.surface) else {
+    // For each surface with panes, a look for each way a room shines.
+    let mut hourly = HourlyLooks::default();
+    let mut rooms: Vec<(usize, [Handle<StandardMaterial>; SHINES.len()])> = Vec::new();
+    for (surface, picture) in prepared.rooms {
+        let Some(plain) = prepared.surfaces.get(surface) else {
             continue;
         };
-        let mut spawned =
-            commands.spawn((Mesh3d(meshes.add(piece.mesh)), MeshMaterial3d(look.clone())));
+        let shown = picture.map(|picture| images.add(picture));
+        // A shop front has no picture of its room: it shines less, evenly.
+        let strength = if shown.is_some() { 1.0 } else { 0.3 };
+        let shining = SHINES.map(|shine| {
+            let look = materials.add(StandardMaterial {
+                emissive_texture: shown.clone(),
+                ..material_of(plain, &pictures)
+            });
+            hourly.lit.push((look.clone(), shine * strength));
+            look
+        });
+        rooms.push((surface, shining));
+    }
+    for (index, (look, surface)) in looks.iter().zip(&prepared.surfaces).enumerate() {
+        if prepared
+            .pieces
+            .iter()
+            .any(|piece| piece.surface == index && piece.paved)
+        {
+            hourly.paved.push((look.clone(), surface.roughness));
+        }
+    }
+    commands.insert_resource(hourly);
+    commands.insert_resource(TowardsSun(prepared.towards_sun));
+    commands.insert_resource(Lamps(prepared.lamps));
+    night::hang_sky(commands, prepared.sky, images);
+    for piece in prepared.pieces {
+        let shining = piece.shine.and_then(|shine| {
+            let (_, looks) = rooms
+                .iter()
+                .find(|(surface, _)| *surface == piece.surface)?;
+            looks.get(shine)
+        });
+        let Some(look) = shining.or(looks.get(piece.surface)) else {
+            continue;
+        };
+        let mut spawned = commands.spawn((
+            Mesh3d(meshes.add(piece.mesh)),
+            MeshMaterial3d(look.clone()),
+            piece.size,
+            VisibilityRange::abrupt(0.0, f32::MAX),
+        ));
         if !piece.casts_shadow {
             spawned.insert(NotShadowCaster);
         }
@@ -332,6 +539,51 @@ mod tests {
         assert!(leaves.cull_mode.is_none() && !leaves.double_sided);
         let new = material_of(&surface("moonstone", false), &pictures);
         assert!(new.base_color_texture.is_some() && new.normal_map_texture.is_none());
+    }
+
+    #[test]
+    fn a_window_is_lit_whole_and_always_the_same() {
+        // A hundred panes in a row, two triangles each.
+        let mut wall = scenery::Mesh::default();
+        for pane in 0..100u32 {
+            let mut one = square(0.5, true);
+            for corner in &mut one.positions {
+                corner[0] += pane as f32 * 2.0;
+            }
+            let first = wall.positions.len() as u32;
+            wall.positions.extend(one.positions);
+            wall.normals.extend(one.normals);
+            wall.uvs.extend(one.uvs);
+            wall.tints.extend(one.tints);
+            wall.indices
+                .extend(one.indices.iter().map(|index| first + index));
+        }
+        let kinds = lit_panes(&wall, 0.3);
+        assert_eq!(kinds, lit_panes(&wall, 0.3));
+        assert_eq!(kinds.iter().map(Vec::len).sum::<usize>(), 600);
+        let whole = kinds.iter().all(|indices| indices.len().is_multiple_of(6));
+        assert!(whole, "no half panes");
+        let lit = 100 - kinds[0].len() / 6;
+        assert!((15..45).contains(&lit), "{lit}");
+        let some = only(&wall, &kinds[0]);
+        assert_eq!(some.positions.len(), kinds[0].len() / 6 * 4);
+        assert_eq!(some.tints.len(), some.positions.len());
+    }
+
+    #[test]
+    fn the_panes_shine_and_the_frame_does_not() {
+        let picture = Picture {
+            size: 2,
+            levels: 1,
+            content: Content::Colour,
+            pixels: [[60, 62, 68, 255], [245, 245, 245, 255]].concat().repeat(2),
+        };
+        let room = room_of(&picture);
+        assert!(
+            room.pixels[0] > 90 && room.pixels[4] == 0,
+            "{:?}",
+            room.pixels
+        );
     }
 
     #[test]
