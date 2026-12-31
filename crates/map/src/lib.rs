@@ -1,0 +1,21 @@
+//! # game-map
+//!
+//! Driven adapter: reads the **package of the map** (format 1), the contract
+//! written in `docs/PACCHETTO.md` of the repository of the map, and gives a
+//! city to play in and to draw.
+//!
+//! * [`package`] — the folder, and how its files come together;
+//! * [`glb`] — the drawn city: meshes, materials, trees;
+//! * [`walk`] — `camminabile.json`: ground, floors, obstacles;
+//! * [`places`] — `luoghi.json`: names, start, sun;
+//! * [`picture`] — pictures and their smaller copies;
+//! * [`parallel`] — the same work on every core.
+
+pub mod glb;
+pub mod package;
+pub mod parallel;
+pub mod picture;
+pub mod places;
+pub mod walk;
+
+pub use package::{Package, PackageError};

@@ -1,0 +1,133 @@
+//! What is drawn of the city, as plain numbers: pieces of geometry, how
+//! their surfaces look, the trees. Any engine can take it from here.
+
+use glam::{Quat, Vec3};
+
+use game_domain::matter::Matter;
+
+/// Triangles with one surface and one matter. Positions are in the world.
+#[derive(Debug, Clone, Default)]
+pub struct Mesh {
+    /// Corners, in metres.
+    pub positions: Vec<[f32; 3]>,
+    /// Unit normals.
+    pub normals: Vec<[f32; 3]>,
+    /// Texture coordinates: one unit is one repetition.
+    pub uvs: Vec<[f32; 2]>,
+    /// The tint of each corner (linear, opaque); empty when all are white.
+    pub tints: Vec<[u8; 4]>,
+    /// Triangles, counter-clockwise from outside.
+    pub indices: Vec<u32>,
+}
+
+/// A mesh of the city.
+#[derive(Debug, Clone)]
+pub struct Piece {
+    /// Its name in the package: zone, surface, matter.
+    pub name: String,
+    /// The place of its surface in [`Scenery::surfaces`].
+    pub surface: usize,
+    /// What it is made of.
+    pub matter: Matter,
+    /// Its triangles.
+    pub mesh: Mesh,
+}
+
+/// What a picture holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Content {
+    /// Colours as the eye sees them (sRGB).
+    Colour,
+    /// The same with holes: the opacity says where.
+    CutOut,
+    /// Numbers: relief, or occlusion with roughness.
+    Data,
+}
+
+/// A square picture with all its smaller copies, one after the other, from
+/// the largest: four bytes a pixel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// Pixels a side of the largest.
+    pub size: u32,
+    /// How many copies, the largest included.
+    pub levels: u32,
+    /// What it holds.
+    pub content: Content,
+    /// The pixels.
+    pub pixels: Vec<u8>,
+}
+
+/// How a surface looks.
+#[derive(Debug, Clone)]
+pub struct Surface {
+    /// Its name in the package (`plaster`, `roof_tiles`…).
+    pub name: String,
+    /// Multiplies the colour (linear).
+    pub base: [f32; 4],
+    /// Roughness, where no picture says it.
+    pub roughness: f32,
+    /// The colour, as a place in [`Scenery::pictures`].
+    pub colour: Option<usize>,
+    /// The relief (green upwards).
+    pub relief: Option<usize>,
+    /// Red: occlusion; green: roughness; blue: metal.
+    pub occlusion_roughness: Option<usize>,
+    /// Leaves: holes where the colour is transparent, two sides.
+    pub cut_out: bool,
+}
+
+/// The crown of a kind of tree, for who is near and for who is far.
+#[derive(Debug, Clone)]
+pub struct Crown {
+    /// Near.
+    pub near: Mesh,
+    /// Far.
+    pub far: Mesh,
+}
+
+/// A tree: which crown, and where it stands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tree {
+    /// The place of its crown in [`Scenery::crowns`].
+    pub crown: usize,
+    /// Where the crown begins.
+    pub at: Vec3,
+    /// How it is turned.
+    pub turn: Quat,
+    /// How many times as large as the model.
+    pub scale: Vec3,
+}
+
+/// See the [module docs](self).
+#[derive(Debug, Clone, Default)]
+pub struct Scenery {
+    /// The city.
+    pub pieces: Vec<Piece>,
+    /// How things look.
+    pub surfaces: Vec<Surface>,
+    /// The pictures of the surfaces.
+    pub pictures: Vec<Picture>,
+    /// The kinds of crowns.
+    pub crowns: Vec<Crown>,
+    /// Every tree.
+    pub trees: Vec<Tree>,
+    /// The surface of the crowns, as a place in `surfaces`.
+    pub leaves: Option<usize>,
+    /// From how far the far crown takes over, in metres.
+    pub far_from: f32,
+    /// Unit direction towards the sun the map suggests.
+    pub towards_sun: Vec3,
+}
+
+impl Scenery {
+    /// Triangles of the city, each crown counted once.
+    pub fn triangles(&self) -> usize {
+        let pieces = self.pieces.iter().map(|piece| &piece.mesh);
+        let crowns = self.crowns.iter().map(|crown| &crown.near);
+        pieces
+            .chain(crowns)
+            .map(|mesh| mesh.indices.len() / 3)
+            .sum()
+    }
+}

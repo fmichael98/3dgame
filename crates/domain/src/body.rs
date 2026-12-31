@@ -1,0 +1,565 @@
+//! Somebody on foot: walking, sprinting, jumping, crouching, sliding.
+//!
+//! A body advances one step ([`DT`]) at a time. Where it can go is asked to
+//! the [`World`]; the speeds are those of a fast shooter, the measures of
+//! the body those the map was checked with.
+
+use glam::{Vec2, Vec3};
+
+use crate::math::{approach, facing, right_of, to_world, wrap_angle};
+use crate::matter::Matter;
+use crate::solid::Ray;
+use crate::units::{Axis, DT, Ticks};
+use crate::walkable::{STEP_RISE, Stature};
+use crate::world::World;
+
+/// Half the width of a body, in metres.
+pub const RADIUS: f32 = 0.32;
+/// A body standing, from the feet to the top of the head.
+pub const TALL: f32 = 1.8;
+/// The same crouched.
+pub const CROUCHED: f32 = 1.2;
+/// How far the eyes are below the top of the head.
+const BROW: f32 = 0.12;
+/// Metres per second, walking with a gun ready.
+pub const WALK: f32 = 4.4;
+/// Sprinting.
+pub const SPRINT: f32 = 7.0;
+/// Crouched.
+pub const CREEP: f32 = 2.2;
+/// How much of the pace is left while aiming.
+const AIMING_PACE: f32 = 0.6;
+/// Speed at the start of a slide.
+const SLIDE: f32 = 8.4;
+/// How long a slide lasts, and what of the speed is left at its end.
+const SLIDE_TIME: Ticks = Ticks::from_centis(65);
+const SLIDE_END: f32 = 3.0;
+/// Below this speed a sprint is not one yet, and nobody slides.
+const SLIDE_FROM: f32 = 5.6;
+/// How quickly the legs change the speed, in m/s².
+const GRIP: f32 = 45.0;
+/// The same in the air.
+const AIR_GRIP: f32 = 7.0;
+/// Speed upwards of a jump, and gravity: about 85 cm high.
+const JUMP: f32 = 4.7;
+const GRAVITY: f32 = 13.0;
+/// How quickly one gets down and up, in metres per second.
+const BEND: f32 = 4.5;
+/// How quickly the eyes catch up with the feet after a step (per second).
+const SETTLE: f32 = 16.0;
+/// How far up or down one looks, in radians.
+pub const PITCH_LIMIT: f32 = 1.5;
+/// Metres between two footsteps.
+const STRIDE: f32 = 1.55;
+/// Falls faster than this are heard.
+const HEARD_FALL: f32 = 2.5;
+
+/// What the legs and the neck are asked to do in one step.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Moves {
+    /// Forwards (+) or backwards (−).
+    pub forward: Axis,
+    /// To the right (+) or to the left (−).
+    pub strafe: Axis,
+    /// Sprint, if going forwards.
+    pub sprint: bool,
+    /// Jump.
+    pub jump: bool,
+    /// Stay down; while sprinting, slide.
+    pub crouch: bool,
+    /// Radians to turn to the left.
+    pub turn: f32,
+    /// Radians to look further up.
+    pub tilt: f32,
+}
+
+/// How a body goes about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gait {
+    /// Standing, walking.
+    Upright,
+    /// Running flat out: no shooting.
+    Sprinting,
+    /// Down on the heels.
+    Crouched,
+    /// Sliding along the ground, for this long yet.
+    Sliding(Ticks),
+}
+
+/// What a body did that can be heard or felt.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Stirred {
+    /// A foot came down on something.
+    Step(Matter),
+    /// It left the ground.
+    Jumped,
+    /// It came down on something, this fast (m/s).
+    Landed(Matter, f32),
+    /// It started to slide on something.
+    Slid(Matter),
+}
+
+/// See the [module docs](self).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Body {
+    at: Vec2,
+    /// Metres above the sea.
+    feet: f32,
+    velocity: Vec2,
+    /// Upwards; only in the air.
+    rise: f32,
+    airborne: bool,
+    gait: Gait,
+    /// Height now: it changes little by little between standing and crouched.
+    tall: f32,
+    /// How far the eyes still are from where the feet have put them.
+    lag: f32,
+    yaw: f32,
+    pitch: f32,
+    /// Metres walked since the last footstep.
+    stride: f32,
+    crouch_held: bool,
+}
+
+impl Body {
+    /// Somebody standing on the highest surface at a point.
+    pub fn standing(world: &World, at: Vec2, yaw: f32) -> Self {
+        let top = world.walkable().top_support(at).height();
+        Self {
+            at,
+            feet: world.footing(at, top).height,
+            velocity: Vec2::ZERO,
+            rise: 0.0,
+            airborne: false,
+            gait: Gait::Upright,
+            tall: TALL,
+            lag: 0.0,
+            yaw: wrap_angle(yaw),
+            pitch: 0.0,
+            stride: 0.0,
+            crouch_held: false,
+        }
+    }
+
+    /// Where the feet are, on the plan.
+    pub fn at(&self) -> Vec2 {
+        self.at
+    }
+
+    /// How high the feet are above the sea.
+    pub fn feet(&self) -> f32 {
+        self.feet
+    }
+
+    /// Where the eyes are, in the world.
+    pub fn eye(&self) -> Vec3 {
+        to_world(self.at, self.feet + self.lag + self.tall - BROW)
+    }
+
+    /// Direction faced: 0 = north, growing towards west.
+    pub fn yaw(&self) -> f32 {
+        self.yaw
+    }
+
+    /// Looking up (+) or down (−).
+    pub fn pitch(&self) -> f32 {
+        self.pitch
+    }
+
+    /// Speed over the ground.
+    pub fn speed(&self) -> f32 {
+        self.velocity.length()
+    }
+
+    /// How it goes about.
+    pub fn gait(&self) -> Gait {
+        self.gait
+    }
+
+    /// Whether the feet are on nothing.
+    pub fn is_airborne(&self) -> bool {
+        self.airborne
+    }
+
+    /// How much of a stride has been walked, from 0 to 1.
+    pub fn stride(&self) -> f32 {
+        self.stride / STRIDE
+    }
+
+    fn stature(&self, tall: f32) -> Stature {
+        Stature {
+            radius: RADIUS,
+            feet: self.feet,
+            tall,
+        }
+    }
+
+    /// Advances by one step. `aiming` slows down; `heard` collects what
+    /// happened.
+    pub fn step(&mut self, world: &World, moves: &Moves, aiming: bool, heard: &mut Vec<Stirred>) {
+        let sane = |angle: f32| if angle.is_finite() { angle } else { 0.0 };
+        self.yaw = wrap_angle(self.yaw + sane(moves.turn));
+        self.pitch = (self.pitch + sane(moves.tilt)).clamp(-PITCH_LIMIT, PITCH_LIMIT);
+
+        self.choose_gait(world, moves, aiming, heard);
+        self.push(moves, aiming);
+        if !self.airborne && moves.jump && self.can_be(world, TALL) {
+            self.airborne = true;
+            self.rise = JUMP;
+            self.gait = Gait::Upright;
+            heard.push(Stirred::Jumped);
+        }
+        self.travel(world);
+        if self.airborne {
+            self.fall(world, heard);
+        } else {
+            self.stand(world, heard);
+        }
+        self.lag -= self.lag * (SETTLE * DT).min(1.0);
+        if self.lag.abs() < 1e-4 {
+            self.lag = 0.0;
+        }
+        self.crouch_held = moves.crouch;
+    }
+
+    fn can_be(&self, world: &World, tall: f32) -> bool {
+        tall <= self.tall || world.walkable().has_room(self.at, self.stature(tall))
+    }
+
+    fn choose_gait(
+        &mut self,
+        world: &World,
+        moves: &Moves,
+        aiming: bool,
+        heard: &mut Vec<Stirred>,
+    ) {
+        let pressed = moves.crouch && !self.crouch_held;
+        let fast = self.speed() > SLIDE_FROM && !self.airborne;
+        let goes_forward = moves.forward.get() > 0.5;
+        self.gait = match self.gait {
+            Gait::Sliding(left) if moves.crouch && !self.airborne => {
+                left.less_one().map_or(Gait::Crouched, Gait::Sliding)
+            }
+            Gait::Sprinting if pressed && fast => {
+                self.velocity = self.velocity.normalize_or_zero() * SLIDE;
+                heard.push(Stirred::Slid(world.footing(self.at, self.feet).matter));
+                Gait::Sliding(SLIDE_TIME)
+            }
+            _ if moves.crouch => Gait::Crouched,
+            // Something too low is overhead: one stays down.
+            _ if !self.can_be(world, TALL) => Gait::Crouched,
+            _ if moves.sprint && goes_forward && !aiming => Gait::Sprinting,
+            _ => Gait::Upright,
+        };
+        let wanted = match self.gait {
+            Gait::Upright | Gait::Sprinting => TALL,
+            Gait::Crouched | Gait::Sliding(_) => CROUCHED,
+        };
+        self.tall += (wanted - self.tall).clamp(-BEND * DT, BEND * DT);
+    }
+
+    /// The legs change the speed.
+    fn push(&mut self, moves: &Moves, aiming: bool) {
+        if let Gait::Sliding(left) = self.gait {
+            let part = left.0 as f32 / SLIDE_TIME.0 as f32;
+            let speed = SLIDE_END + (SLIDE - SLIDE_END) * part;
+            self.velocity = self.velocity.normalize_or_zero() * speed;
+            return;
+        }
+        let forward = facing(self.yaw);
+        let wish = forward * moves.forward.get() + right_of(forward) * moves.strafe.get();
+        let wish = wish.clamp_length_max(1.0);
+        let pace = match self.gait {
+            Gait::Sprinting => SPRINT,
+            Gait::Crouched => CREEP,
+            Gait::Upright | Gait::Sliding(_) => WALK,
+        };
+        let pace = if aiming { pace * AIMING_PACE } else { pace };
+        let grip = if self.airborne { AIR_GRIP } else { GRIP };
+        self.velocity = approach(self.velocity, wish * pace, grip * DT);
+    }
+
+    /// Goes where the speed leads, sliding along what is in the way.
+    fn travel(&mut self, world: &World) {
+        let wanted = self.at + self.velocity * DT;
+        let reached = world.walkable().push_out(wanted, self.stature(self.tall));
+        if reached.distance_squared(wanted) > 1e-10 {
+            // Keep only the speed that was not lost against the wall.
+            let kept = (reached - self.at) / DT;
+            self.velocity = kept.clamp_length_max(self.speed());
+        }
+        self.at = reached;
+    }
+
+    fn fall(&mut self, world: &World, heard: &mut Vec<Stirred>) {
+        self.rise -= GRAVITY * DT;
+        if self.rise > 0.0 {
+            // The head against a vault, a balcony, an arch.
+            let reach = self.tall + self.rise * DT;
+            let above = Ray::new(to_world(self.at, self.feet), Vec3::Y)
+                .and_then(|up| world.solid().first_hit(&up, reach));
+            if above.is_some() {
+                self.rise = 0.0;
+            }
+        }
+        let before = self.feet;
+        self.feet += self.rise * DT;
+        // Asked from where the feet were: a fast fall does not miss a floor.
+        // What a step would climb is climbed in the air too, because its
+        // side no longer stops who is that high: or one would end inside it.
+        let under = world.footing(self.at, before.max(self.feet));
+        if self.rise <= 0.0 && self.feet <= under.height {
+            if -self.rise > HEARD_FALL {
+                heard.push(Stirred::Landed(under.matter, -self.rise));
+            }
+            self.feet = under.height;
+            (self.rise, self.airborne, self.stride) = (0.0, false, 0.0);
+        }
+    }
+
+    fn stand(&mut self, world: &World, heard: &mut Vec<Stirred>) {
+        let under = world.footing(self.at, self.feet);
+        let climbed = under.height - self.feet;
+        if climbed < -STEP_RISE {
+            // Nothing within a step: one falls.
+            (self.airborne, self.rise) = (true, 0.0);
+            return;
+        }
+        // A slope is followed; a step is taken at once and the eyes follow.
+        if climbed.abs() > 0.03 {
+            self.lag = (self.lag - climbed).clamp(-0.6, 0.6);
+        }
+        self.feet = under.height;
+        if matches!(self.gait, Gait::Sliding(_)) {
+            return;
+        }
+        self.stride += self.speed() * DT;
+        if self.speed() < 0.3 {
+            self.stride = 0.0;
+        } else if self.stride >= STRIDE {
+            self.stride -= STRIDE;
+            heard.push(Stirred::Step(under.matter));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fixtures;
+    use crate::math::{FRAC_PI_2, yaw_of_bearing};
+    use crate::units::TICK_RATE;
+
+    fn ahead() -> Moves {
+        Moves {
+            forward: Axis::clamped(1.0),
+            ..Moves::default()
+        }
+    }
+
+    fn run(world: &World, body: &mut Body, moves: Moves, seconds: f32) -> Vec<Stirred> {
+        let mut heard = Vec::new();
+        for _ in 0..(seconds * TICK_RATE as f32) as u32 {
+            body.step(world, &moves, false, &mut heard);
+        }
+        heard
+    }
+
+    #[test]
+    fn each_gait_has_its_pace_and_steps_are_heard() {
+        let world = fixtures::world();
+        let mut body = Body::standing(&world, Vec2::new(0.0, -14.0), 0.0);
+        let heard = run(&world, &mut body, ahead(), 1.0);
+        assert!((body.speed() - WALK).abs() < 0.01);
+        assert!(
+            body.at().x.abs() < 1e-3 && body.at().y > -10.2,
+            "{}",
+            body.at()
+        );
+        assert!(
+            heard
+                .iter()
+                .all(|one| *one == Stirred::Step(Matter::Paving))
+        );
+        assert_eq!(heard.len(), 2);
+        run(
+            &world,
+            &mut body,
+            Moves {
+                sprint: true,
+                ..ahead()
+            },
+            1.0,
+        );
+        assert!((body.speed() - SPRINT).abs() < 0.01 && body.gait() == Gait::Sprinting);
+        // Backwards nobody sprints.
+        let back = Moves {
+            forward: Axis::clamped(-1.0),
+            sprint: true,
+            ..Moves::default()
+        };
+        run(&world, &mut body, back, 1.0);
+        assert!((body.speed() - WALK).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_wall_stops_and_lets_slide_along() {
+        let world = fixtures::world();
+        let mut body = Body::standing(&world, Vec2::new(8.0, -5.0), yaw_of_bearing(90.0));
+        run(&world, &mut body, ahead(), 2.0);
+        assert!((body.at().x - (10.0 - RADIUS)).abs() < 1e-3 && body.speed() < 0.05);
+        let mut slider = Body::standing(&world, Vec2::new(8.0, -5.0), yaw_of_bearing(45.0));
+        run(&world, &mut slider, ahead(), 2.0);
+        assert!(
+            slider.at().y > -1.0 && slider.at().x < 10.0,
+            "{}",
+            slider.at()
+        );
+    }
+
+    #[test]
+    fn steps_are_climbed_and_the_road_is_lower() {
+        let world = fixtures::world();
+        let start = fixtures::STEPS_AT - Vec2::new(2.0, 0.0);
+        let mut body = Body::standing(&world, start, yaw_of_bearing(90.0));
+        let mut highest = 0.0_f32;
+        for _ in 0..TICK_RATE * 3 / 2 {
+            let eye = body.eye().y;
+            body.step(&world, &ahead(), false, &mut Vec::new());
+            assert!((body.eye().y - eye).abs() < 0.09, "the eyes do not jump");
+            highest = highest.max(body.feet());
+        }
+        assert_eq!(highest, 0.5);
+        assert_eq!(body.feet(), 0.0);
+        let mut driver = Body::standing(&world, Vec2::new(0.0, -14.0), yaw_of_bearing(180.0));
+        run(&world, &mut driver, ahead(), 1.0);
+        assert!((driver.feet() + 0.12).abs() < 1e-4, "{}", driver.feet());
+        assert!(!driver.is_airborne());
+    }
+
+    #[test]
+    fn a_jump_goes_over_the_parapet_and_comes_down() {
+        let world = fixtures::world();
+        let start = fixtures::PARAPET_AT - Vec2::new(0.0, 4.0);
+        let mut walker = Body::standing(&world, start, 0.0);
+        run(&world, &mut walker, ahead(), 2.0);
+        assert!(walker.at().y < fixtures::PARAPET_AT.y);
+        let mut jumper = Body::standing(&world, start, 0.0);
+        let sprint = Moves {
+            sprint: true,
+            ..ahead()
+        };
+        run(&world, &mut jumper, sprint, 0.3);
+        let heard = run(
+            &world,
+            &mut jumper,
+            Moves {
+                jump: true,
+                ..sprint
+            },
+            0.02,
+        );
+        assert_eq!(heard, [Stirred::Jumped]);
+        let heard = run(&world, &mut jumper, sprint, 1.0);
+        assert!(
+            heard
+                .iter()
+                .any(|one| matches!(one, Stirred::Landed(Matter::Paving, _)))
+        );
+        assert!(
+            jumper.at().y > fixtures::PARAPET_AT.y + 0.5,
+            "{}",
+            jumper.at()
+        );
+        assert!(!jumper.is_airborne() && jumper.feet() == 0.0);
+    }
+
+    #[test]
+    fn who_jumps_against_a_floor_ends_on_it_and_never_inside() {
+        let world = fixtures::world();
+        // From the east the second step is half a metre high: too much to
+        // climb, not to jump. At whatever moment one jumps.
+        let start = fixtures::STEPS_AT + Vec2::new(4.0, 0.0);
+        for wait in 0..40 {
+            let mut body = Body::standing(&world, start, yaw_of_bearing(270.0));
+            for step in 0..90 {
+                let moves = Moves {
+                    jump: step == wait,
+                    ..ahead()
+                };
+                body.step(&world, &moves, false, &mut Vec::new());
+                let top = world.walkable().top_support(body.at()).height();
+                assert!(
+                    body.is_airborne() || body.feet() > top - 0.01,
+                    "jumped at {wait}: inside the step at {}",
+                    body.at()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_sprint_becomes_a_slide_that_ends_crouched() {
+        let world = fixtures::world();
+        let mut body = Body::standing(&world, Vec2::new(0.0, -14.0), 0.0);
+        let sprint = Moves {
+            sprint: true,
+            ..ahead()
+        };
+        run(&world, &mut body, sprint, 0.6);
+        let heard = run(
+            &world,
+            &mut body,
+            Moves {
+                crouch: true,
+                ..sprint
+            },
+            0.05,
+        );
+        assert_eq!(heard, [Stirred::Slid(Matter::Paving)]);
+        assert!(body.speed() > SPRINT);
+        run(
+            &world,
+            &mut body,
+            Moves {
+                crouch: true,
+                ..sprint
+            },
+            1.0,
+        );
+        assert_eq!(body.gait(), Gait::Crouched);
+        assert!((body.eye().y - (CROUCHED - BROW)).abs() < 1e-4);
+        // Up again, and crouching from standing is no slide.
+        run(&world, &mut body, Moves::default(), 1.0);
+        assert_eq!(body.gait(), Gait::Upright);
+        let still = Moves {
+            crouch: true,
+            ..Moves::default()
+        };
+        assert_eq!(run(&world, &mut body, still, 0.5), []);
+    }
+
+    #[test]
+    fn nonsense_does_not_turn_the_head_and_looking_has_a_limit() {
+        let world = fixtures::world();
+        let mut body = Body::standing(&world, Vec2::ZERO, 0.0);
+        let nonsense = Moves {
+            turn: f32::NAN,
+            tilt: f32::INFINITY,
+            ..Moves::default()
+        };
+        run(&world, &mut body, nonsense, 0.1);
+        assert_eq!((body.yaw(), body.pitch()), (0.0, 0.0));
+        run(
+            &world,
+            &mut body,
+            Moves {
+                tilt: 1.0,
+                turn: FRAC_PI_2,
+                ..Moves::default()
+            },
+            0.1,
+        );
+        assert_eq!(body.pitch(), PITCH_LIMIT);
+    }
+}

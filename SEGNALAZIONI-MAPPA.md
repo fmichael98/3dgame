@@ -1,0 +1,18 @@
+# Segnalazioni per chi costruisce la mappa
+
+Le scrive il gioco; le passa l'autore. Coordinate in pianta: est, nord, in
+metri dall'origine della mappa. Qui non si corregge niente.
+
+## Commit `014eade` (30/12/2026)
+
+1. **Contratto e file non coincidono: `camminabile.json`, `liberi`.**
+   `docs/PACCHETTO.md` dice che le righe di caratteri stanno in `righe`; nel
+   file `righe` è un numero (916) e le stringhe stanno in `celle`. Il gioco
+   legge `celle`. Da correggere il documento (se si corregge il file, cambia il
+   formato).
+2. **Il prato fino all'orizzonte sta dentro le zone.** Otto mesh di un
+   triangolo solo (`o32s02_grass_earth`, `o19n14_…`, `o15s19_…`, `o15n18_…`,
+   `e02s31_…`, `e02n30_…`, `e18s15_…`, `e31n01_…`) arrivano a ±7.013 est e
+   ±6.916 nord, in zone lontane chilometri. Un motore che carica o scarta per
+   zona, o che calcola l'ingombro della città, si confonde. Proposta: un nodo a
+   parte, `orizzonte`. Inoltre a nord-est al posto del mare c'è prato.

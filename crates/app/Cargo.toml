@@ -1,0 +1,19 @@
+[package]
+name = "game-app"
+description = "The game in progress and the ports through which the outside comes in."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+game-domain.workspace = true
+glam.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+game-domain = { workspace = true, features = ["fixtures"] }
+
+[lints]
+workspace = true
