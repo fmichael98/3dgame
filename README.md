@@ -7,6 +7,7 @@ FPS con più giocatori, zombie, gare d'auto.
 La mappa la costruisce un'altra repo (`fmichael98/rimini`); qui si usa il suo
 **pacchetto** e non si modifica mai.
 
+- Provarlo: [`docs/PROVARE.md`](docs/PROVARE.md)
 - Com'è fatto: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)
 - Che cosa viene dopo: [`docs/ROADMAP.md`](docs/ROADMAP.md)
 - La mappa, come si prende e quale commit si è usato: [`docs/MAPPA.md`](docs/MAPPA.md)

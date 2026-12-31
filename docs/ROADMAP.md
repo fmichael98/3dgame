@@ -12,12 +12,12 @@ request piccola. Finito, si spunta qui nella stessa pull request.
 
 ## 2. Il poligono (modalità di prova)
 
-- [ ] La mappa in Bevy, un'arma in mano, bersagli, segni per materia, suoni, prova a tempo
+- [x] La mappa in Bevy, un'arma in mano, bersagli, segni per materia, suoni, prova a tempo
 - [ ] **Misurare sul PC dell'autore** (F3, piazza e Corso, `medium` e `high`) e scrivere i numeri in `docs/PRESTAZIONI.md`
 - [ ] Aggrapparsi: superare muretti fino a 1,2 m tenendo premuto Spazio (`body`)
 - [ ] Impostazioni: sensibilità del mouse, campo visivo, volume, qualità; salvate in un file dell'utente (una porta in `game-app`)
-- [ ] Modelli veri per armi e mani, al posto dei solidi di `models.rs` (decidere la fonte con l'autore: licenza CC0, o fatti apposta)
-- [ ] Suoni registrati CC0 al posto di quelli calcolati, uno per volta
+- [ ] Modelli veri per armi e mani, al posto dei solidi di `models.rs` (decidere la fonte con l'autore: licenza CC0, o fatti apposta; Higgsfield rifiuta le immagini di armi)
+- [ ] Suoni veri: basta mettere `assets/suoni/<nome>.wav` (nomi in `sound.rs`), quelli che mancano restano calcolati
 
 ## 3. Prestazioni e luce
 

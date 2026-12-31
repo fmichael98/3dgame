@@ -1,0 +1,202 @@
+//! The heartbeat of the client: where the game lives and how it advances.
+//!
+//! * The game advances in `FixedUpdate`, exactly [`TICK_RATE`] times per
+//!   second of game time, whatever the display does. What moves is drawn
+//!   between the last two steps ([`Seen`]).
+//! * What happened in a step goes out as [`Happened`] messages.
+//! * Only this module changes the [`Session`].
+
+use bevy::prelude::*;
+use game_app::domain::units::TICK_RATE;
+use game_app::ports::Origin;
+use game_app::session::{self, Event, Input};
+
+/// What the game is showing.
+#[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Screen {
+    /// The city is being prepared.
+    #[default]
+    Loading,
+    /// Playing.
+    Playing,
+    /// The city could not be prepared.
+    Failed,
+}
+
+/// The order of things within a frame.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Step {
+    /// Keys and mouse are read.
+    Input,
+    /// What is on screen follows: the camera, then what hangs from it.
+    View,
+    /// What starts from where things are now drawn: flashes, trails.
+    Effects,
+}
+
+/// The game in progress. Present from the moment the city is ready.
+#[derive(Resource, Debug)]
+pub struct Session(pub session::Session);
+
+/// Where the map comes from.
+#[derive(Resource, Debug)]
+pub struct MapOrigin(pub Origin);
+
+/// Something happened in the game.
+#[derive(Message, Debug, Clone, Copy)]
+pub struct Happened(pub Event);
+
+/// What the player asks for, until a step takes it. What is pressed for an
+/// instant stays asked until then; a fast screen loses nothing.
+#[derive(Resource, Debug, Default, Clone, Copy)]
+pub struct Asked {
+    /// What is held down now.
+    pub held: Input,
+    /// What was pressed since the last step.
+    pub pressed: Input,
+}
+
+impl Asked {
+    /// The input of the next step.
+    fn take(&mut self) -> Input {
+        let pressed = core::mem::take(&mut self.pressed);
+        let mut input = self.held;
+        input.moves.turn = pressed.moves.turn;
+        input.moves.tilt = pressed.moves.tilt;
+        input.moves.jump |= pressed.moves.jump;
+        input.hands.trigger |= pressed.hands.trigger;
+        input.hands.reload |= pressed.hands.reload;
+        input.hands.take = pressed.hands.take;
+        input.start = pressed.start;
+        input.back = pressed.back;
+        input
+    }
+}
+
+/// What the eyes see from: position, and how the kicks have moved the view.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub struct Eyes {
+    /// In the world.
+    pub at: Vec3,
+    /// To the left and up, in radians.
+    pub recoil: Vec2,
+    /// How near the sights are to the eye.
+    pub aim: f32,
+}
+
+/// The eyes at the last two steps.
+#[derive(Resource, Debug, Default, Clone, Copy)]
+pub struct Seen {
+    before: Eyes,
+    now: Eyes,
+}
+
+impl Seen {
+    /// The eyes this part of the way from the step before last to the last
+    /// (`Time<Fixed>::overstep_fraction()`).
+    pub fn between(&self, part: f32) -> Eyes {
+        let part = part.clamp(0.0, 1.0);
+        Eyes {
+            at: self.before.at.lerp(self.now.at, part),
+            recoil: self.before.recoil.lerp(self.now.recoil, part),
+            aim: self.before.aim + (self.now.aim - self.before.aim) * part,
+        }
+    }
+
+    fn follow(&mut self, session: &session::Session) {
+        let now = eyes_of(session);
+        // Being put somewhere else is not a movement to smooth out.
+        let jumped = now.at.distance_squared(self.now.at) > 4.0;
+        self.before = if jumped { now } else { self.now };
+        self.now = now;
+    }
+}
+
+fn eyes_of(session: &session::Session) -> Eyes {
+    Eyes {
+        at: session.body().eye(),
+        recoil: session.arms().recoil(),
+        aim: session.arms().aim(),
+    }
+}
+
+/// Whether the game waits.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Paused(pub bool);
+
+/// See the [module docs](self).
+#[derive(Debug)]
+pub struct FlowPlugin;
+
+impl Plugin for FlowPlugin {
+    fn build(&self, app: &mut App) {
+        app.insert_resource(Time::<Fixed>::from_hz(f64::from(TICK_RATE)))
+            .init_state::<Screen>()
+            .init_resource::<Asked>()
+            .init_resource::<Seen>()
+            .init_resource::<Paused>()
+            .add_message::<Happened>()
+            .configure_sets(Update, (Step::Input, Step::View, Step::Effects).chain())
+            .add_systems(FixedUpdate, tick.run_if(in_state(Screen::Playing)));
+    }
+}
+
+fn tick(
+    mut session: ResMut<Session>,
+    paused: Res<Paused>,
+    mut asked: ResMut<Asked>,
+    mut seen: ResMut<Seen>,
+    mut happened: MessageWriter<Happened>,
+) {
+    if paused.0 {
+        *asked = Asked::default();
+        return;
+    }
+    session.0.step(&asked.take());
+    seen.follow(&session.0);
+    happened.write_batch(session.0.events().iter().copied().map(Happened));
+}
+
+/// Starts a game that has just been prepared.
+pub fn begin(commands: &mut Commands, session: session::Session, origin: Origin) {
+    let eyes = eyes_of(&session);
+    commands.insert_resource(Seen {
+        before: eyes,
+        now: eyes,
+    });
+    commands.insert_resource(Session(session));
+    commands.insert_resource(MapOrigin(origin));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_click_shorter_than_a_step_is_not_lost_and_counts_once() {
+        let mut asked = Asked::default();
+        asked.pressed.hands.trigger = true;
+        asked.pressed.start = true;
+        asked.pressed.moves.turn = 0.2;
+        let first = asked.take();
+        assert!(first.hands.trigger && first.start);
+        assert_eq!(first.moves.turn, 0.2);
+        assert_eq!(asked.take(), Input::default());
+        asked.held.hands.trigger = true;
+        assert!(asked.take().hands.trigger && asked.take().hands.trigger);
+    }
+
+    #[test]
+    fn the_eyes_are_drawn_between_two_steps() {
+        let eyes = |x| Eyes {
+            at: Vec3::new(x, 0.0, 0.0),
+            ..default()
+        };
+        let seen = Seen {
+            before: eyes(1.0),
+            now: eyes(3.0),
+        };
+        assert_eq!(seen.between(0.5).at.x, 2.0);
+        assert_eq!(seen.between(7.0).at.x, 3.0);
+    }
+}
