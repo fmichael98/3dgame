@@ -3,9 +3,12 @@
 //! understood is left at its usual value, never an error.
 
 use game_domain::mind::Level;
-use game_domain::skirmish::{Format, Rules};
+use game_domain::skirmish::{Field, Format, Rules};
 
 use crate::session::Mode;
+
+/// The place that is every place: a match in the whole city.
+pub const EVERYWHERE: &str = "*";
 
 /// Rendering quality: a few presets instead of a dozen switches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -224,9 +227,18 @@ impl Settings {
 
     /// The mode these choices ask for.
     pub fn mode(&self) -> Mode {
+        let field = if self.place == EVERYWHERE {
+            Field::City
+        } else {
+            Field::Square
+        };
+        let rules = |format| Rules {
+            field,
+            ..Rules::usual(format, self.level)
+        };
         match self.play {
-            Play::Everyone => Mode::Skirmish(Rules::usual(Format::Everyone, self.level)),
-            Play::Sides => Mode::Skirmish(Rules::usual(Format::Sides, self.level)),
+            Play::Everyone => Mode::Skirmish(rules(Format::Everyone)),
+            Play::Sides => Mode::Skirmish(rules(Format::Sides)),
             Play::Range => Mode::Range,
         }
     }

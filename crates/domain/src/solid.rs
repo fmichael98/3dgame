@@ -301,6 +301,14 @@ impl Solid {
         self.blocks.iter().map(Block::len).sum()
     }
 
+    /// Every triangle, and what it is made of.
+    pub fn faces(&self) -> impl Iterator<Item = ([Vec3; 3], Matter)> {
+        self.blocks.iter().flat_map(|block| {
+            let corner = |at: u32| block.corners[at as usize];
+            (block.triangles.iter()).map(move |(at, matter)| (at.map(corner), *matter))
+        })
+    }
+
     /// The first thing a ray meets within `reach` metres.
     pub fn first_hit(&self, ray: &Ray, reach: f32) -> Option<Hit> {
         let inverse = ray.towards.recip();

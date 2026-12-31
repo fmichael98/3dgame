@@ -1,5 +1,5 @@
 //! What is written over the city whatever is played: the cross, the rounds,
-//! where one is; and the clock of the range. A match has its [`board`](crate::board).
+//! the keys at the start; and the clock of the range. A match has its [`board`](crate::board).
 
 use bevy::diagnostic::{Diagnostic, DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
@@ -7,33 +7,37 @@ use game_app::domain::event::{MatchEvent, PLAYER};
 use game_app::domain::fighter::Zone;
 use game_app::domain::range::{Phase, Range, RangeEvent};
 use game_app::domain::target::Part;
-use game_app::domain::weapon::Doing;
+use game_app::domain::weapon::{Doing, Gun};
 use game_app::session::Event;
 
 use crate::config::{Choices, ClientConfig};
 use crate::flow::{Happened, Paused, Screen, Session, Step};
 use crate::input::Numbers;
-use crate::look::{Fonts, palette, written};
+use crate::look::{Fonts, key_cap, palette, written};
 use crate::scene::field_of_view;
 use crate::text;
 
 /// The height of the window the sizes below are meant for.
 const DESIGN_HEIGHT: f32 = 1080.0;
 /// How long the keys are shown at the start, in seconds.
-const KEYS_SECONDS: f32 = 20.0;
+const KEYS_SECONDS: f32 = 14.0;
+/// The most rounds a magazine is drawn with.
+const MOST_ROUNDS: u16 = 40;
 /// How long the sign of a hit lasts.
 const HIT_SECONDS: f32 = 0.22;
+
+/// What is over the city while one plays, and goes while the game waits.
+#[derive(Component, Debug)]
+pub struct Overlay;
 
 /// A line whose words follow the game.
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
 enum Line {
     Headline,
     Subline,
-    Place,
     Rounds,
     Magazine,
-    Gun,
-    Keys,
+    Gun(Gun),
     Numbers,
 }
 
@@ -45,6 +49,14 @@ struct Bar(Vec2);
 /// One of the four bars of the sign of a hit.
 #[derive(Component, Debug)]
 struct Mark;
+
+/// A round of the magazine: which one.
+#[derive(Component, Debug)]
+struct Round(u16);
+
+/// The keys, for a while.
+#[derive(Component, Debug)]
+struct Keys;
 
 /// How long the sign of the last hit is still seen, and its colour.
 #[derive(Resource, Debug, Default)]
@@ -65,7 +77,7 @@ impl Plugin for HudPlugin {
             .add_systems(Update, scale)
             .add_systems(
                 Update,
-                (write, cross, hits)
+                (give_way, write, count_rounds, hide_the_keys, cross, hits)
                     .in_set(Step::View)
                     .run_if(in_state(Screen::Playing)),
             );
@@ -77,6 +89,17 @@ fn scale(window: Single<&Window>, mut scale: ResMut<UiScale>) {
     let fresh = (window.height() / DESIGN_HEIGHT).max(0.3);
     if (scale.0 - fresh).abs() > 1e-3 {
         scale.0 = fresh;
+    }
+}
+
+/// A page is open: what is written over the city would be under it.
+fn give_way(paused: Res<Paused>, mut overlays: Query<&mut Visibility, With<Overlay>>) {
+    for mut visibility in &mut overlays {
+        visibility.set_if_neq(if paused.0 {
+            Visibility::Hidden
+        } else {
+            Visibility::Inherited
+        });
     }
 }
 
@@ -110,10 +133,16 @@ fn bar(size: Vec2, colour: Color) -> impl Bundle {
     )
 }
 
-fn spawn(mut commands: Commands, fonts: Res<Fonts>) {
-    let (bold, body) = (&fonts.bold, &fonts.body);
+fn spawn(
+    mut commands: Commands,
+    fonts: Res<Fonts>,
+    session: Res<Session>,
+    config: Res<ClientConfig>,
+) {
+    let body = &fonts.body;
+    let range = session.0.range().is_some();
     commands
-        .spawn((DespawnOnExit(Screen::Playing), whole()))
+        .spawn((DespawnOnExit(Screen::Playing), Overlay, whole()))
         .with_children(|screen| {
             for way in [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y] {
                 let size = if way.x == 0.0 {
@@ -145,75 +174,173 @@ fn spawn(mut commands: Commands, fonts: Res<Fonts>) {
                     ..default()
                 },
                 children![
-                    (written(bold, 52.0, palette::CHALK, ""), Line::Headline),
+                    (
+                        written(&fonts.title, 60.0, palette::CHALK, ""),
+                        Line::Headline
+                    ),
                     (written(body, 22.0, palette::DUST, ""), Line::Subline),
                 ],
             ));
             screen.spawn((
                 Node {
                     position_type: PositionType::Absolute,
-                    top: px(36),
-                    left: px(44),
-                    ..default()
-                },
-                children![(written(body, 24.0, palette::CHALK, ""), Line::Place)],
-            ));
-            screen.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: px(36),
-                    right: px(44),
+                    bottom: px(200),
+                    right: px(48),
                     ..default()
                 },
                 children![(written(body, 18.0, palette::DUST, ""), Line::Numbers)],
             ));
-            screen.spawn((
+            magazine(screen, &fonts);
+            if config.capture.is_none() {
+                lay_the_keys(screen, &fonts, range);
+            }
+        });
+}
+
+/// The rounds, one by one and as a number, and the two guns.
+fn magazine(screen: &mut ChildSpawnerCommands<'_>, fonts: &Fonts) {
+    let (bold, body) = (&fonts.bold, &fonts.body);
+    screen
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: px(40),
+                right: px(44),
+                padding: UiRect::axes(px(20), px(10)),
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::End,
+                row_gap: px(4),
+                border: UiRect::right(px(4)),
+                border_radius: BorderRadius::left(px(10)),
+                ..default()
+            },
+            BackgroundColor(palette::SHADE),
+            BorderColor::all(palette::AMBER),
+        ))
+        .with_children(|panel| {
+            panel.spawn((
                 Node {
-                    position_type: PositionType::Absolute,
-                    bottom: px(40),
-                    right: px(48),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::End,
+                    align_items: AlignItems::Baseline,
+                    column_gap: px(8),
                     ..default()
                 },
                 children![
-                    (
-                        Node {
-                            align_items: AlignItems::Baseline,
-                            column_gap: px(10),
-                            ..default()
-                        },
-                        children![
-                            (written(bold, 76.0, palette::CHALK, ""), Line::Rounds),
-                            (written(body, 30.0, palette::DUST, ""), Line::Magazine),
-                        ],
-                    ),
-                    (written(bold, 21.0, palette::DUST, ""), Line::Gun),
+                    (written(bold, 74.0, palette::CHALK, ""), Line::Rounds),
+                    (written(body, 26.0, palette::DUST, ""), Line::Magazine),
                 ],
             ));
-            screen.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: percent(100),
-                    bottom: px(26),
-                    justify_content: JustifyContent::Center,
+            panel
+                .spawn(Node {
+                    height: px(14),
+                    column_gap: px(3),
                     ..default()
-                },
-                children![(written(body, 17.0, palette::DUST, ""), Line::Keys)],
-            ));
+                })
+                .with_children(|row| {
+                    for at in 0..MOST_ROUNDS {
+                        row.spawn((
+                            Round(at),
+                            Node {
+                                width: px(4),
+                                height: percent(100),
+                                border_radius: BorderRadius::top(px(2)),
+                                ..default()
+                            },
+                            BackgroundColor(palette::LINE),
+                        ));
+                    }
+                });
+            panel
+                .spawn(Node {
+                    column_gap: px(18),
+                    margin: UiRect::top(px(4)),
+                    ..default()
+                })
+                .with_children(|row| {
+                    for gun in Gun::ALL {
+                        row.spawn((written(bold, 20.0, palette::DUST, ""), Line::Gun(gun)));
+                    }
+                });
         });
+}
+
+fn lay_the_keys(screen: &mut ChildSpawnerCommands<'_>, fonts: &Fonts, range: bool) {
+    screen
+        .spawn((
+            Keys,
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                bottom: px(34),
+                padding: UiRect::axes(px(400), px(0)),
+                flex_wrap: FlexWrap::Wrap,
+                justify_content: JustifyContent::Center,
+                column_gap: px(20),
+                row_gap: px(9),
+                ..default()
+            },
+        ))
+        .with_children(|row| {
+            let more = if range { &text::RANGE_KEYS[..] } else { &[] };
+            for (key, does) in text::KEYS.iter().chain(more) {
+                row.spawn(key_cap(fonts, key, does));
+            }
+        });
+}
+
+fn hide_the_keys(
+    time: Res<Time>,
+    mut shown_for: Local<f32>,
+    keys: Query<(Entity, Ref<Keys>)>,
+    mut commands: Commands,
+) {
+    for (keys, laid) in &keys {
+        if laid.is_added() {
+            *shown_for = 0.0;
+        }
+        *shown_for += time.delta_secs();
+        if *shown_for > KEYS_SECONDS {
+            commands.entity(keys).despawn();
+        }
+    }
+}
+
+/// A full bar for every round that is left.
+fn count_rounds(
+    session: Res<Session>,
+    mut rounds: Query<(&Round, &mut Node, &mut BackgroundColor)>,
+) {
+    let arms = session.0.arms();
+    let full = arms.held().spec().magazine;
+    let left = match arms.doing() {
+        Doing::Reloading(_) => 0,
+        _ => arms.rounds(),
+    };
+    for (Round(at), mut node, mut colour) in &mut rounds {
+        // The last of the row is the first to go.
+        let display = if *at < full {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+        colour.set_if_neq(BackgroundColor(if *at >= left {
+            palette::LINE
+        } else if left * 4 <= full {
+            palette::RED
+        } else {
+            palette::CHALK
+        }));
+    }
 }
 
 fn write(
     session: Res<Session>,
     numbers: Res<Numbers>,
-    config: Res<ClientConfig>,
-    time: Res<Time>,
     diagnostics: Res<DiagnosticsStore>,
     mut lines: Query<(&Line, &mut Text, &mut TextColor)>,
-    mut played: Local<f32>,
 ) {
-    *played += time.delta_secs();
     let game = &session.0;
     let arms = game.arms();
     let phase = game.range().map(Range::phase);
@@ -231,10 +358,6 @@ fn write(
                 (phase.map_or_else(String::new, text::headline), tint)
             }
             Line::Subline => (phase.map_or_else(String::new, text::subline), palette::DUST),
-            Line::Place => (
-                game.nearest_place().unwrap_or_default().to_owned(),
-                palette::CHALK,
-            ),
             Line::Rounds => {
                 let reloading = matches!(arms.doing(), Doing::Reloading(_));
                 let few = arms.rounds() * 4 <= full;
@@ -247,15 +370,10 @@ fn write(
                 (rounds, tint)
             }
             Line::Magazine => (format!("/ {full}"), palette::DUST),
-            Line::Gun => (text::gun(arms.held()).to_owned(), palette::DUST),
-            Line::Keys => {
-                let shown = *played < KEYS_SECONDS && config.capture.is_none();
-                let keys = if phase.is_some() {
-                    text::RANGE_KEYS
-                } else {
-                    text::KEYS
-                };
-                (if shown { keys } else { "" }.to_owned(), palette::DUST)
+            Line::Gun(gun) => {
+                let held = *gun == arms.held();
+                let tint = if held { palette::AMBER } else { palette::DUST };
+                (format!("{}  {}", *gun as usize + 1, text::gun(*gun)), tint)
             }
             Line::Numbers => {
                 let shown = if numbers.0 {

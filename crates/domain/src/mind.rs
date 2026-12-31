@@ -16,9 +16,8 @@ use crate::world::World;
 
 /// How often a mind looks around.
 const LOOK_EVERY: u64 = 6;
-/// How far one is seen, and how wide the eyes are open to each side.
-const SEEN_WITHIN: f32 = 95.0;
-const EYES: f32 = 1.2;
+/// How wide the eyes are open to each side.
+const EYES: f32 = 1.1;
 /// From this near one is felt, wherever one looks.
 const FELT_WITHIN: f32 = 3.5;
 /// Who was seen is still followed for a while after disappearing.
@@ -52,25 +51,35 @@ struct Skill {
     error: (f32, f32),
     /// How fast it turns, in radians a second.
     turn: f32,
+    /// How far it sees somebody, in metres.
+    sight: f32,
+    /// How many times the usual it waits between two bursts.
+    rest: f32,
 }
 
 impl Level {
     const fn skill(self) -> Skill {
         match self {
             Self::Easy => Skill {
-                reaction: 42,
-                error: (0.085, 0.026),
-                turn: 4.0,
+                reaction: 80,
+                error: (0.15, 0.052),
+                turn: 2.6,
+                sight: 45.0,
+                rest: 2.6,
             },
             Self::Normal => Skill {
-                reaction: 26,
-                error: (0.060, 0.016),
-                turn: 6.0,
+                reaction: 46,
+                error: (0.115, 0.038),
+                turn: 4.0,
+                sight: 65.0,
+                rest: 1.8,
             },
             Self::Hard => Skill {
-                reaction: 15,
-                error: (0.038, 0.009),
-                turn: 9.0,
+                reaction: 24,
+                error: (0.056, 0.015),
+                turn: 6.5,
+                sight: 90.0,
+                rest: 1.0,
             },
         }
     }
@@ -78,9 +87,9 @@ impl Level {
     /// What part of the damage its shots do.
     pub const fn damage(self) -> f32 {
         match self {
-            Self::Easy => 0.4,
-            Self::Normal => 0.6,
-            Self::Hard => 0.85,
+            Self::Easy => 0.25,
+            Self::Normal => 0.36,
+            Self::Hard => 0.65,
         }
     }
 }
@@ -122,12 +131,14 @@ pub struct View<'a> {
     pub me: Who,
     /// Steps since the beginning.
     pub now: u64,
+    /// The paths are a whole city: one goes about near by, not anywhere.
+    pub wide: bool,
 }
 
 impl View<'_> {
     fn is_foe(&self, who: Who) -> bool {
         self.sides.get(who) != self.sides.get(self.me)
-            && self.fighters.get(who).is_some_and(Fighter::is_up)
+            && (self.fighters.get(who)).is_some_and(|one| one.is_up() && !one.body().is_ghost())
     }
 }
 
@@ -253,7 +264,7 @@ impl Mind {
             }
             let gap = other.chest() - eye;
             let far = gap.length();
-            if far > SEEN_WITHIN {
+            if far > self.skill.sight {
                 continue;
             }
             let aside = wrap_angle(yaw_towards(to_plan(gap)) - me.body().yaw()).abs();
@@ -388,7 +399,7 @@ impl Mind {
             if self.burst > 0 {
                 return false;
             }
-            self.burst = self.rng.between(12.0, 24.0) as i32;
+            self.burst = (self.rng.between(12.0, 24.0) * self.skill.rest) as i32;
             return true;
         }
         if self.burst == 0 {
@@ -399,7 +410,7 @@ impl Mind {
             };
             self.burst = shots as i32 * spec.interval.0 as i32;
         } else if self.burst == 1 {
-            self.burst = -self.rng.between(12.0, 34.0) as i32;
+            self.burst = -(self.rng.between(12.0, 34.0) * self.skill.rest) as i32;
         } else {
             self.burst -= self.burst.signum();
         }
@@ -485,8 +496,16 @@ impl Mind {
             .map(|who| view.fighters[*who].body().at());
         let mut best: Option<(f32, Spot)> = None;
         for _ in 0..8 {
-            let Some(spot) = view.paths.any(&mut self.rng) else {
-                return;
+            let spot = if view.wide {
+                let off = Vec2::new(self.rng.between(-70.0, 70.0), self.rng.between(-70.0, 70.0));
+                // Towards who one looks for, if they are far.
+                let pull = towards.map_or(Vec2::ZERO, |foe| (foe - at).clamp_length_max(60.0));
+                view.paths.near(at + pull + off)
+            } else {
+                view.paths.any(&mut self.rng)
+            };
+            let Some(spot) = spot else {
+                continue;
             };
             let there = view.paths.at(spot);
             // Not next door, and not the other end of the city.

@@ -6,7 +6,7 @@ use game_app::domain::range::{Phase, Score};
 use game_app::domain::skirmish::{Format, Rules};
 use game_app::domain::weapon::Gun;
 use game_app::ports::Stage;
-use game_app::settings::{Hour, Play, Quality};
+use game_app::settings::{EVERYWHERE, Hour, Play, Quality};
 
 /// The name of the game, for now.
 pub const TITLE: &str = "3DGAME";
@@ -29,11 +29,28 @@ pub const PAUSED: &str = "PAUSA";
 /// Title of the page with the sources.
 pub const CREDITS: &str = "CREDITI";
 /// What is not of the map and not ours.
-pub const OUR_CREDITS: &str = "Figure e animazioni: Quaternius, Universal Animation Library (CC0)\nPassi e colpi: Kenney, Impact Sounds (CC0)\nCarattere: Lato, di Łukasz Dziedzic (SIL Open Font License)\nMotore: Bevy (MIT / Apache 2.0)\nArmi, spari, luci e regole sono fatti per questo gioco. Fatti e persone sono inventati.";
-/// The keys, shown at the start.
-pub const KEYS: &str = "WASD muovi · Maiusc corri · Spazio salta · Ctrl abbassati (in corsa: scivola) · mouse spara e mira · R ricarica · 1 2 cambia arma · F torcia · Tab classifica · Esc pausa";
-/// The same at the range.
-pub const RANGE_KEYS: &str = "WASD muovi · Maiusc corri · Spazio salta · Ctrl abbassati (in corsa: scivola) · mouse spara e mira · R ricarica · 1 2 cambia arma · F torcia · E inizia la prova · T torna al poligono · Esc pausa";
+pub const OUR_CREDITS: &str = "Figure e animazioni: Quaternius, Universal Animation Library (CC0)\nPassi e colpi: Kenney, Impact Sounds (CC0)\nCaratteri: Barlow, The Barlow Project Authors (SIL Open Font License)\nMotore: Bevy (MIT / Apache 2.0)\nArmi, spari, luci e regole sono fatti per questo gioco. Fatti e persone sono inventati.";
+/// The keys everybody has, shown at the start: the key, and what it does.
+pub const KEYS: [(&str, &str); 14] = [
+    ("W A S D", "muovi"),
+    ("Maiusc", "corri"),
+    ("Spazio", "salta, tenuto: balzo"),
+    ("Ctrl", "giù; di corsa scivola, in salto scavalca"),
+    ("Mouse", "spara e mira"),
+    ("R", "ricarica"),
+    ("1 2", "armi"),
+    ("F", "torcia"),
+    ("C", "cannocchiale e rotella"),
+    ("M", "mappa"),
+    ("V", "volo"),
+    ("Tab", "classifica"),
+    ("F3", "numeri"),
+    ("Esc", "pausa"),
+];
+/// Those of the range.
+pub const RANGE_KEYS: [(&str, &str); 2] = [("E", "inizia la prova"), ("T", "torna al poligono")];
+/// When the chart of the city could not be drawn.
+pub const NO_CHART: &str = "Non riesco a disegnare la pianta della città";
 /// Going down.
 pub const DOWN: &str = "A TERRA";
 /// Out of the arena.
@@ -45,6 +62,13 @@ pub const SIDES: [&str; 2] = ["BORGO", "MARINA"];
 
 /// The words of the pages one chooses from.
 pub mod menu {
+    /// How one moves in a page.
+    pub const KEYS: [(&str, &str); 4] = [
+        ("W S", "scegli"),
+        ("A D", "cambia"),
+        ("Invio", "conferma"),
+        ("Esc", "indietro"),
+    ];
     /// Starts a game.
     pub const GO: &str = "GIOCA";
     /// What is played.
@@ -62,7 +86,7 @@ pub mod menu {
     /// Closes the game.
     pub const QUIT: &str = "Esci dal gioco";
     /// Goes on.
-    pub const RESUME: &str = "Riprendi";
+    pub const RESUME: &str = "RIPRENDI";
     /// Leaves the match.
     pub const LEAVE: &str = "Torna al menu";
     /// Speed of the mouse.
@@ -101,6 +125,15 @@ const FIGHTERS: [&str; 12] = [
 /// The name of a fighter.
 pub fn fighter(who: Who) -> &'static str {
     FIGHTERS.get(who).copied().unwrap_or("Qualcuno")
+}
+
+/// A place as the menu calls it.
+pub fn place(name: &str) -> &str {
+    if name == EVERYWHERE {
+        "Tutta la città"
+    } else {
+        name
+    }
 }
 
 /// The name of what is played.
@@ -143,19 +176,14 @@ pub fn yes(yes: bool) -> &'static str {
     if yes { "Sì" } else { "No" }
 }
 
-/// A line of the chronicle: who brought down whom, and how.
-pub fn told(who: Who, by: Who, name: Gun, head: bool) -> String {
-    if who == by {
-        return format!("{} fuori dalla zona", fighter(who));
-    }
-    let how = if head { " alla testa" } else { "" };
-    format!(
-        "{}  ›  {}   ({}{how})",
-        fighter(by),
-        fighter(who),
-        gun(name)
-    )
+/// The middle of a line of the chronicle: how somebody was brought down.
+pub fn how(name: Gun, head: bool) -> String {
+    let head = if head { " · TESTA" } else { "" };
+    format!("{}{head}", gun(name))
 }
+
+/// Who went down for having left the arena, or in the river.
+pub const OUTSIDE: &str = "FUORI GIOCO";
 
 /// The word under the cross when the player brings somebody down.
 pub fn brought_down(who: Who, head: bool, streak: u32) -> String {
@@ -170,7 +198,7 @@ pub fn brought_down(who: Who, head: bool, streak: u32) -> String {
 /// Under the largest words when the player is down.
 pub fn down_by(by: Who, seconds: f32) -> String {
     let who = if by == PLAYER {
-        "Eri fuori dalla zona".to_owned()
+        "Fuori dalla zona, o in acqua".to_owned()
     } else {
         format!("Ti ha colpito {}", fighter(by))
     };
@@ -263,10 +291,7 @@ mod tests {
     fn everybody_has_a_name_of_their_own() {
         let names: std::collections::HashSet<_> = (0..MOST).map(fighter).collect();
         assert_eq!(names.len(), MOST);
-        assert_eq!(
-            told(1, 0, Gun::Corso, true),
-            "TU  ›  Garbino   (CORSO alla testa)"
-        );
+        assert_eq!(how(Gun::Corso, true), "CORSO · TESTA");
         assert_eq!(brought_down(2, false, 3), "Sardoncino a terra · 3 di fila");
     }
 

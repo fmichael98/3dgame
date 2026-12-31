@@ -4,6 +4,8 @@
 //! What is chosen lives in [`Choices`]; who depends on it follows by itself.
 //! When a page is left, the choices go in the drawer.
 
+use std::sync::Arc;
+
 use bevy::audio::{GlobalVolume, Volume};
 use bevy::picking::hover::Hovered;
 use bevy::prelude::*;
@@ -17,8 +19,9 @@ use game_app::session;
 use game_app::settings::{Hour, LEVELS, Play, Quality, next_of};
 
 use crate::config::{Choices, ClientConfig};
-use crate::flow::{self, Arenas, MapOrigin, Paused, Screen, Session, Step, Town};
-use crate::look::{Fonts, palette, written};
+use crate::flow::{self, Arenas, CityPaths, MapOrigin, Paused, Screen, Session, Step, Town};
+use crate::look::{Fonts, key_cap, palette, written};
+use crate::minimap::{Paper, Sheet};
 use crate::scene;
 use crate::text;
 
@@ -101,7 +104,7 @@ impl Item {
         let chosen = &choices.0;
         match self {
             Self::Play => text::play(chosen.play).to_owned(),
-            Self::Place => chosen.place.clone(),
+            Self::Place => text::place(&chosen.place).to_owned(),
             Self::Level => text::level(chosen.level).to_owned(),
             Self::Hour => text::hour(chosen.hour).to_owned(),
             Self::Mouse => format!("{:.1}", chosen.mouse.get()).replace('.', ","),
@@ -203,6 +206,17 @@ struct Chosen {
     notice: String,
 }
 
+/// How tall the chart of the first page is.
+const PLAN: f32 = 330.0;
+
+/// The chart of the first page.
+#[derive(Component, Debug)]
+struct Plan;
+
+/// The name of a line.
+#[derive(Component, Debug)]
+struct Label(Item);
+
 /// The words on the right of a line.
 #[derive(Component, Debug)]
 struct Value(Item);
@@ -213,7 +227,7 @@ struct Arrow(Item, i32);
 
 /// The whole of a page.
 #[derive(Component, Debug)]
-struct Sheet;
+struct Leaf;
 
 /// The line that says what went wrong.
 #[derive(Component, Debug)]
@@ -254,7 +268,9 @@ impl Plugin for MenuPlugin {
             )
             .add_systems(
                 Update,
-                drift.in_set(Step::View).run_if(in_state(Screen::Menu)),
+                (drift, point_the_chart)
+                    .in_set(Step::View)
+                    .run_if(in_state(Screen::Menu)),
             )
             .add_systems(Update, (dress_the_window, tune));
     }
@@ -301,6 +317,7 @@ fn choose(
     pressed: Query<(Option<&Item>, Option<&Arrow>), Added<Pressed>>,
     arenas: Option<Res<Arenas>>,
     town: Option<Res<Town>>,
+    city: Option<Res<CityPaths>>,
     kept: Option<Res<Kept>>,
     config: Res<ClientConfig>,
     mut page: ResMut<Page>,
@@ -384,9 +401,11 @@ fn choose(
                     let Some(town) = town else { return };
                     *games += 1;
                     let seed = config.seed.wrapping_mul(1_000_003).wrapping_add(*games);
-                    let world = std::sync::Arc::clone(&town.0);
+                    let world = Arc::clone(&town.0);
                     let chosen_mode = choices.0.mode();
-                    match session::Session::begin(world, &choices.0.place, chosen_mode, seed) {
+                    let city = city.as_ref().map(|city| Arc::clone(&city.0));
+                    let place = &choices.0.place;
+                    match session::Session::begin_on(world, city, place, chosen_mode, seed) {
                         Ok(game) => {
                             turn_to(Page::None);
                             flow::begin(&mut commands, game);
@@ -423,7 +442,9 @@ fn lay(
     page: Res<Page>,
     fonts: Res<Fonts>,
     origin: Option<Res<MapOrigin>>,
-    sheets: Query<Entity, With<Sheet>>,
+    chart: Option<Res<Sheet>>,
+    mut papers: ResMut<Assets<Paper>>,
+    sheets: Query<Entity, With<Leaf>>,
     mut commands: Commands,
 ) {
     for old in &sheets {
@@ -439,7 +460,7 @@ fn lay(
         ColorStop::new(dark(0.0), percent(72)),
     ]);
     let sheet = (
-        Sheet,
+        Leaf,
         Node {
             position_type: PositionType::Absolute,
             width: percent(100),
@@ -459,10 +480,16 @@ fn lay(
         sheet.insert(BackgroundGradient::from(shade));
     }
     sheet.with_children(|sheet| {
-        let large = if *page == Page::Main { 104.0 } else { 60.0 };
-        sheet.spawn(written(&fonts.bold, large, palette::CHALK, page.title()));
+        let large = if *page == Page::Main { 136.0 } else { 72.0 };
+        sheet.spawn(written(&fonts.title, large, palette::CHALK, page.title()));
         if *page == Page::Main {
-            sheet.spawn(written(&fonts.body, 27.0, palette::AMBER, text::SUBTITLE));
+            sheet.spawn((
+                written(&fonts.bold, 30.0, palette::AMBER, text::SUBTITLE),
+                Node {
+                    margin: UiRect::top(px(-14)),
+                    ..default()
+                },
+            ));
         }
         sheet.spawn(Node {
             height: px(34),
@@ -485,6 +512,27 @@ fn lay(
             },
         ));
     });
+    if *page == Page::Main
+        && let Some(chart) = chart
+    {
+        let paper = papers.add(chart.around(Vec2::ZERO, (130.0, 0.0), (1.35, PLAN), 0.06));
+        sheet.with_children(|sheet| lay_the_chart(sheet, &fonts, paper));
+    }
+    sheet.with_children(|sheet| {
+        sheet
+            .spawn(Node {
+                position_type: PositionType::Absolute,
+                left: px(120),
+                bottom: px(62),
+                column_gap: px(22),
+                ..default()
+            })
+            .with_children(|row| {
+                for (key, does) in text::menu::KEYS {
+                    row.spawn(key_cap(&fonts, key, does));
+                }
+            });
+    });
     sheet.with_child((
         written(&fonts.body, 14.0, palette::DUST, text::CREDIT),
         Node {
@@ -497,20 +545,22 @@ fn lay(
 }
 
 fn line(sheet: &mut ChildSpawnerCommands<'_>, fonts: &Fonts, item: Item) {
+    let first = matches!(item, Item::Go | Item::Resume);
     let row = Node {
-        width: px(if item.is_choice() { 640 } else { 420 }),
-        height: px(if item == Item::Go { 64 } else { 46 }),
+        width: px(620),
+        height: px(if first { 72 } else { 48 }),
         align_items: AlignItems::Center,
         justify_content: JustifyContent::SpaceBetween,
-        padding: UiRect::axes(px(18), px(0)),
-        border: UiRect::left(px(4)),
+        padding: UiRect::axes(px(20), px(0)),
+        border: UiRect::left(px(5)),
+        border_radius: BorderRadius::right(px(8)),
+        margin: UiRect::bottom(px(if first { 12 } else { 0 })),
         ..default()
     };
-    let size = if item == Item::Go { 40.0 } else { 25.0 };
-    let font = if item.is_choice() {
-        &fonts.body
+    let (font, size) = if first {
+        (&fonts.title, 46.0)
     } else {
-        &fonts.bold
+        (&fonts.bold, 27.0)
     };
     sheet
         .spawn((
@@ -522,12 +572,15 @@ fn line(sheet: &mut ChildSpawnerCommands<'_>, fonts: &Fonts, item: Item) {
             BackgroundColor(Color::NONE),
         ))
         .with_children(|row| {
-            row.spawn(written(font, size, palette::CHALK, item.name()));
+            row.spawn((
+                written(font, size, palette::CHALK, item.name()),
+                Label(item),
+            ));
             if !item.is_choice() {
                 return;
             }
             row.spawn(Node {
-                width: px(400),
+                width: px(380),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::SpaceBetween,
                 ..default()
@@ -539,17 +592,69 @@ fn line(sheet: &mut ChildSpawnerCommands<'_>, fonts: &Fonts, item: Item) {
                         Hovered::default(),
                         Arrow(item, steps),
                         Node {
-                            padding: UiRect::axes(px(16), px(4)),
+                            width: px(38),
+                            height: px(34),
+                            align_items: AlignItems::Center,
+                            justify_content: JustifyContent::Center,
+                            border_radius: BorderRadius::all(px(6)),
                             ..default()
                         },
-                        children![written(&fonts.bold, 27.0, palette::AMBER, sign)],
+                        BackgroundColor(palette::LINE.with_alpha(0.08)),
+                        children![written(&fonts.bold, 28.0, palette::AMBER, sign)],
                     )
                 };
                 side.spawn(arrow(-1, "‹"));
-                side.spawn((written(&fonts.bold, 24.0, palette::CHALK, ""), Value(item)));
+                side.spawn((written(&fonts.body, 22.0, palette::CHALK, ""), Value(item)));
                 side.spawn(arrow(1, "›"));
             });
         });
+}
+
+/// The chosen place from above, beside the first page.
+fn lay_the_chart(sheet: &mut ChildSpawnerCommands<'_>, fonts: &Fonts, paper: Handle<Paper>) {
+    sheet
+        .spawn(Node {
+            position_type: PositionType::Absolute,
+            right: px(84),
+            bottom: px(84),
+            flex_direction: FlexDirection::Column,
+            align_items: AlignItems::End,
+            row_gap: px(10),
+            ..default()
+        })
+        .with_children(|corner| {
+            corner.spawn((
+                written(&fonts.title, 38.0, palette::CHALK, ""),
+                Value(Item::Place),
+            ));
+            corner.spawn((
+                Plan,
+                MaterialNode(paper),
+                Node {
+                    width: px(PLAN * 1.35),
+                    height: px(PLAN),
+                    ..default()
+                },
+            ));
+        });
+}
+
+/// The chart follows the choice.
+fn point_the_chart(
+    town: Res<Town>,
+    choices: Res<Choices>,
+    chart: Res<Sheet>,
+    scale: Res<UiScale>,
+    plan: Single<&MaterialNode<Paper>, With<Plan>>,
+    mut papers: ResMut<Assets<Paper>>,
+) {
+    let world = &town.0;
+    let place = world.place(&choices.0.place);
+    let middle = place.map_or(Vec2::ZERO, |place| place.seen_from);
+    let reach = if place.is_some() { 130.0 } else { 620.0 };
+    if let Some(mut paper) = papers.get_mut(&plan.0) {
+        *paper = chart.around(middle, (reach, 0.0), (1.35, PLAN * scale.0), 0.06);
+    }
 }
 
 /// The credits of the package without the marks of its format.
@@ -595,6 +700,7 @@ fn fill(
     choices: Res<Choices>,
     mut values: Query<(&Value, &mut Text), Without<Notice>>,
     mut lines: Query<(&Item, &mut BorderColor, &mut BackgroundColor)>,
+    mut labels: Query<(&Label, &mut TextColor, &mut TextShadow)>,
     mut notice: Query<&mut Text, With<Notice>>,
 ) {
     let now = page.items().get(chosen.line);
@@ -604,12 +710,31 @@ fn fill(
             words.0 = fresh;
         }
     }
+    let first = |item: &Item| matches!(item, Item::Go | Item::Resume);
     for (item, mut border, mut ground) in &mut lines {
         let on = now == Some(item);
-        let edge = if on { palette::AMBER } else { Color::NONE };
+        let edge = if on || first(item) {
+            palette::AMBER
+        } else {
+            palette::LINE
+        };
         border.set_if_neq(BorderColor::all(edge));
-        let light = if on { 0.09 } else { 0.0 };
-        ground.set_if_neq(BackgroundColor(Color::srgba(1.0, 1.0, 1.0, light)));
+        ground.set_if_neq(BackgroundColor(match (on, first(item)) {
+            (true, true) => palette::AMBER,
+            (true, false) => palette::AMBER.with_alpha(0.20),
+            (false, true) => palette::AMBER.with_alpha(0.14),
+            (false, false) => palette::SHADE.with_alpha(0.45),
+        }));
+    }
+    for (Label(item), mut colour, mut shadow) in &mut labels {
+        // Dark on the full amber.
+        let full = now == Some(item) && first(item);
+        shadow.color = Color::BLACK.with_alpha(if full { 0.0 } else { 0.7 });
+        colour.set_if_neq(TextColor(if full {
+            palette::NIGHT
+        } else {
+            palette::CHALK
+        }));
     }
     for mut words in &mut notice {
         if words.0 != chosen.notice {
@@ -626,7 +751,8 @@ fn drift(
     camera: Single<(&mut Transform, &mut Projection), With<scene::Camera>>,
 ) {
     let world = &town.0;
-    let Some(place) = world.place(&choices.0.place) else {
+    let chosen = world.place(&choices.0.place);
+    let Some(place) = chosen.or_else(|| world.places().first()) else {
         return;
     };
     let at = world.free_near(place.seen_from, RADIUS, TALL);
@@ -662,12 +788,13 @@ fn dress_the_window(
     window.present_mode = present_mode(wanted.1);
 }
 
-/// A shooter wants the freshest picture, not the smoothest.
+/// A shooter wants the freshest picture, not the smoothest: but a whole one,
+/// not the top of one and the bottom of the next.
 pub fn present_mode(vsync: bool) -> PresentMode {
     if vsync {
         PresentMode::AutoVsync
     } else {
-        PresentMode::AutoNoVsync
+        PresentMode::Mailbox
     }
 }
 

@@ -6,7 +6,7 @@
 
 use glam::{Vec2, Vec3};
 
-use crate::math::{approach, facing, right_of, to_world, wrap_angle};
+use crate::math::{approach, facing, right_of, sin_cos, to_world, wrap_angle};
 use crate::matter::Matter;
 use crate::solid::Ray;
 use crate::units::{Axis, DT, Ticks};
@@ -22,27 +22,31 @@ pub const CROUCHED: f32 = 1.2;
 /// How far the eyes are below the top of the head.
 const BROW: f32 = 0.12;
 /// Metres per second, walking with a gun ready.
-pub const WALK: f32 = 4.4;
+pub const WALK: f32 = 4.8;
 /// Sprinting.
-pub const SPRINT: f32 = 7.0;
+pub const SPRINT: f32 = 8.2;
 /// Crouched.
 pub const CREEP: f32 = 2.2;
 /// How much of the pace is left while aiming.
 const AIMING_PACE: f32 = 0.6;
 /// Speed at the start of a slide.
-const SLIDE: f32 = 8.4;
+const SLIDE: f32 = 9.6;
 /// How long a slide lasts, and what of the speed is left at its end.
 const SLIDE_TIME: Ticks = Ticks::from_centis(65);
 const SLIDE_END: f32 = 3.0;
 /// Below this speed a sprint is not one yet, and nobody slides.
-const SLIDE_FROM: f32 = 5.6;
+const SLIDE_FROM: f32 = 6.4;
 /// How quickly the legs change the speed, in m/s².
 const GRIP: f32 = 45.0;
 /// The same in the air.
-const AIR_GRIP: f32 = 7.0;
+const AIR_GRIP: f32 = 11.0;
 /// Speed upwards of a jump, and gravity: about 85 cm high.
 const JUMP: f32 = 4.7;
 const GRAVITY: f32 = 13.0;
+/// Holding the jump pushes upwards this hard, for this long: a leap twice
+/// as high, over a parapet or onto a low wall.
+const BOOST: f32 = 16.5;
+const BOOST_TIME: Ticks = Ticks::from_centis(20);
 /// How quickly one gets down and up, in metres per second.
 const BEND: f32 = 4.5;
 /// How quickly the eyes catch up with the feet after a step (per second).
@@ -55,6 +59,10 @@ const STRIDE: f32 = 1.55;
 const HEARD_FALL: f32 = 2.5;
 
 /// What the legs and the neck are asked to do in one step.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is a key, held or not, whatever the others"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Moves {
     /// Forwards (+) or backwards (−).
@@ -65,6 +73,10 @@ pub struct Moves {
     pub sprint: bool,
     /// Jump.
     pub jump: bool,
+    /// The jump is held: in the air, a short push upwards.
+    pub boost: bool,
+    /// Begin, or stop, flying through everything.
+    pub ghost: bool,
     /// Stay down; while sprinting, slide.
     pub crouch: bool,
     /// Radians to turn to the left.
@@ -72,6 +84,10 @@ pub struct Moves {
     /// Radians to look further up.
     pub tilt: f32,
 }
+
+/// How fast one flies through things, and in a hurry.
+const FLIGHT: f32 = 12.0;
+const FAST_FLIGHT: f32 = 45.0;
 
 /// How a body goes about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +100,8 @@ pub enum Gait {
     Crouched,
     /// Sliding along the ground, for this long yet.
     Sliding(Ticks),
+    /// Flying through everything.
+    Ghost,
 }
 
 /// What a body did that can be heard or felt.
@@ -93,6 +111,8 @@ pub enum Stirred {
     Step(Matter),
     /// It left the ground.
     Jumped,
+    /// It pushed itself higher in the air.
+    Boosted,
     /// It came down on something, this fast (m/s).
     Landed(Matter, f32),
     /// It started to slide on something.
@@ -119,6 +139,8 @@ pub struct Body {
     /// Metres walked since the last footstep.
     stride: f32,
     crouch_held: bool,
+    /// What is left of the push of this jump.
+    boost: Ticks,
 }
 
 impl Body {
@@ -138,6 +160,7 @@ impl Body {
             pitch: 0.0,
             stride: 0.0,
             crouch_held: false,
+            boost: Ticks(0),
         }
     }
 
@@ -191,6 +214,12 @@ impl Body {
         self.airborne
     }
 
+    /// Whether it flies through everything: nothing stops it, and it stops
+    /// nothing.
+    pub fn is_ghost(&self) -> bool {
+        self.gait == Gait::Ghost
+    }
+
     /// How much of a stride has been walked, from 0 to 1.
     pub fn stride(&self) -> f32 {
         self.stride / STRIDE
@@ -211,13 +240,33 @@ impl Body {
         self.yaw = wrap_angle(self.yaw + sane(moves.turn));
         self.pitch = (self.pitch + sane(moves.tilt)).clamp(-PITCH_LIMIT, PITCH_LIMIT);
 
+        if moves.ghost {
+            self.change_nature(world);
+        }
+        if self.is_ghost() {
+            self.haunt(moves);
+            return;
+        }
+
         self.choose_gait(world, moves, aiming, heard);
         self.push(moves, aiming);
         if !self.airborne && moves.jump && self.can_be(world, TALL) {
             self.airborne = true;
             self.rise = JUMP;
             self.gait = Gait::Upright;
+            self.boost = BOOST_TIME;
             heard.push(Stirred::Jumped);
+        }
+        if self.airborne && moves.boost && self.rise > 0.0 {
+            if let Some(left) = self.boost.less_one() {
+                if self.boost == BOOST_TIME {
+                    heard.push(Stirred::Boosted);
+                }
+                self.boost = left;
+                self.rise += BOOST * DT;
+            }
+        } else if !self.airborne {
+            self.boost = Ticks(0);
         }
         self.travel(world);
         if self.airborne {
@@ -229,6 +278,36 @@ impl Body {
         if self.lag.abs() < 1e-4 {
             self.lag = 0.0;
         }
+        self.crouch_held = moves.crouch;
+    }
+
+    /// Becomes a ghost, or a body again: then it falls from where it is.
+    fn change_nature(&mut self, world: &World) {
+        self.velocity = Vec2::ZERO;
+        (self.rise, self.lag, self.tall) = (0.0, 0.0, TALL);
+        (self.airborne, self.boost) = (true, Ticks(0));
+        if self.is_ghost() {
+            self.gait = Gait::Upright;
+            // Not under the ground, or it would fall for ever.
+            let ground = world.walkable().terrain().height_at(self.at);
+            self.feet = self.feet.max(ground);
+        } else {
+            self.gait = Gait::Ghost;
+        }
+    }
+
+    /// Flies where it looks; the jump lifts it, the crouch lowers it.
+    fn haunt(&mut self, moves: &Moves) {
+        let (sin, cos) = sin_cos(self.pitch);
+        let ahead = facing(self.yaw);
+        let (forward, strafe) = (moves.forward.get(), moves.strafe.get());
+        let plan = ahead * cos * forward + right_of(ahead) * strafe;
+        let lift = f32::from(u8::from(moves.boost)) - f32::from(u8::from(moves.crouch));
+        let wish = plan.extend(sin * forward + lift).clamp_length_max(1.0);
+        let pace = if moves.sprint { FAST_FLIGHT } else { FLIGHT };
+        self.velocity = wish.truncate() * pace;
+        self.at += self.velocity * DT;
+        self.feet = (self.feet + wish.z * pace * DT).clamp(-50.0, 800.0);
         self.crouch_held = moves.crouch;
     }
 
@@ -262,10 +341,16 @@ impl Body {
             _ => Gait::Upright,
         };
         let wanted = match self.gait {
-            Gait::Upright | Gait::Sprinting => TALL,
+            Gait::Upright | Gait::Sprinting | Gait::Ghost => TALL,
             Gait::Crouched | Gait::Sliding(_) => CROUCHED,
         };
-        self.tall += (wanted - self.tall).clamp(-BEND * DT, BEND * DT);
+        let change = (wanted - self.tall).clamp(-BEND * DT, BEND * DT);
+        self.tall += change;
+        // In the air it is the knees that come up, not the head that comes
+        // down: so one gets over railings and high walls.
+        if self.airborne {
+            self.feet -= change;
+        }
     }
 
     /// The legs change the speed.
@@ -281,8 +366,10 @@ impl Body {
         let wish = wish.clamp_length_max(1.0);
         let pace = match self.gait {
             Gait::Sprinting => SPRINT,
+            // Knees up, one goes as fast as one jumped.
+            Gait::Crouched if self.airborne => self.speed().max(WALK),
             Gait::Crouched => CREEP,
-            Gait::Upright | Gait::Sliding(_) => WALK,
+            Gait::Upright | Gait::Sliding(_) | Gait::Ghost => WALK,
         };
         let pace = if aiming { pace * AIMING_PACE } else { pace };
         let grip = if self.airborne { AIR_GRIP } else { GRIP };
@@ -445,6 +532,85 @@ mod tests {
         run(&world, &mut driver, ahead(), 1.0);
         assert!((driver.feet() + 0.12).abs() < 1e-4, "{}", driver.feet());
         assert!(!driver.is_airborne());
+    }
+
+    #[test]
+    fn knees_up_one_gets_over_what_a_jump_does_not() {
+        let world = fixtures::world();
+        let over = |boost: bool, crouch: bool, start: Vec2, wall: Vec2| {
+            let mut body = Body::standing(&world, start, 0.0);
+            run(&world, &mut body, ahead(), 1.0);
+            let mut moves = Moves {
+                jump: true,
+                boost,
+                ..ahead()
+            };
+            let mut heard = Vec::new();
+            for step in 0..100 {
+                body.step(&world, &moves, false, &mut heard);
+                moves.jump = false;
+                moves.crouch = crouch && step > 2;
+            }
+            assert!(!body.is_airborne());
+            body.at().y > wall.y + 0.3
+        };
+        let fence = fixtures::FENCE_AT;
+        let start = fence - Vec2::new(0.0, 3.0);
+        assert!(!over(true, false, start, fence), "too high for the arms");
+        assert!(!over(false, true, start, fence));
+        assert!(over(true, true, start, fence));
+        // A railing: the knees are enough, without the push.
+        let low = fixtures::PARAPET_AT;
+        assert!(over(false, true, low - Vec2::new(0.0, 3.0), low));
+    }
+
+    #[test]
+    fn a_ghost_goes_through_the_house_and_falls_when_it_stops() {
+        let world = fixtures::world();
+        let mut body = Body::standing(&world, Vec2::new(6.0, 0.0), yaw_of_bearing(90.0));
+        let change = Moves {
+            ghost: true,
+            ..Moves::default()
+        };
+        body.step(&world, &change, false, &mut Vec::new());
+        assert!(body.is_ghost());
+        let up = Moves {
+            boost: true,
+            ..ahead()
+        };
+        run(&world, &mut body, up, 1.0);
+        assert!(body.at().x > 13.0 && body.feet() > 5.0, "{}", body.at());
+        body.step(&world, &change, false, &mut Vec::new());
+        run(&world, &mut body, Moves::default(), 3.0);
+        assert!(!body.is_ghost() && !body.is_airborne());
+        assert_eq!(body.feet(), 0.0);
+    }
+
+    #[test]
+    fn a_held_jump_goes_twice_as_high() {
+        let world = fixtures::world();
+        let top = |boost: bool| {
+            let mut body = Body::standing(&world, Vec2::new(-6.0, -6.0), 0.0);
+            let ground = body.feet();
+            let mut heard = Vec::new();
+            let mut moves = Moves {
+                jump: true,
+                boost,
+                ..Moves::default()
+            };
+            let mut highest = 0.0_f32;
+            for _ in 0..200 {
+                body.step(&world, &moves, false, &mut heard);
+                moves.jump = false;
+                highest = highest.max(body.feet() - ground);
+            }
+            assert!(!body.is_airborne() && body.feet() == ground);
+            assert_eq!(heard.contains(&Stirred::Boosted), boost);
+            highest
+        };
+        let (plain, held) = (top(false), top(true));
+        assert!((0.75..0.95).contains(&plain), "{plain}");
+        assert!((1.8..2.3).contains(&held), "{held}");
     }
 
     #[test]

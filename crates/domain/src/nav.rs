@@ -5,7 +5,7 @@
 //! reached from the middle is not there: nobody is sent, or born, in a
 //! courtyard without a door.
 
-use alloc::collections::BinaryHeap;
+use alloc::collections::{BTreeMap, BinaryHeap};
 use core::cmp::Reverse;
 
 use glam::{Vec2, Vec3};
@@ -39,6 +39,8 @@ const WAYS: [(i32, i32); 8] = [
 const STRAIGHT: u32 = 10;
 const ACROSS: u32 = 14;
 const NARROW: u32 = 6;
+/// A way that takes more looking than this is not worth walking.
+const MOST_LOOKED: u32 = 12_000;
 
 /// A point of the lattice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -61,16 +63,40 @@ impl Footpaths {
     /// Walks everywhere within `reach` metres of a point.
     pub fn around(world: &World, middle: Vec2, reach: f32) -> Self {
         let half = (reach / PACE) as usize;
-        let side = half * 2 + 1;
         let start = world.free_near(middle, RADIUS, TALL);
+        let corner = start - Vec2::splat(half as f32 * PACE);
+        Self::walked(world, start, (corner, half * 2 + 1), Some(reach))
+    }
+
+    /// Walks the whole city, from a point of it: everything one gets to
+    /// from there. Slow: seconds.
+    pub fn everywhere(world: &World, from: Vec2) -> Self {
+        let (low, high) = world.walkable().free_places().bounds();
+        let side = ((high - low).max_element() / PACE).ceil() as usize + 1;
+        let start = world.free_near(from, RADIUS, TALL);
+        // On the points of the lattice, or the first would be nobody's.
+        let start = low + ((start - low) / PACE).round() * PACE;
+        Self::walked(world, start, (low, side), None)
+    }
+
+    fn walked(
+        world: &World,
+        start: Vec2,
+        (corner, side): (Vec2, usize),
+        reach: Option<f32>,
+    ) -> Self {
         let mut paths = Self {
-            corner: start - Vec2::splat(half as f32 * PACE),
+            corner,
             side,
             heights: vec![f32::NAN; side * side],
             open: vec![0; side * side],
             spots: Vec::new(),
         };
-        let first = Spot((half * side + half) as u32);
+        let place = ((start - corner) / PACE).round();
+        let first = Spot((place.y as usize * side + place.x as usize) as u32);
+        if first.0 as usize >= paths.heights.len() {
+            return paths;
+        }
         paths.heights[first.0 as usize] = world.walkable().top_support(start).height();
         paths.spots.push(first);
         let mut next = 0;
@@ -82,7 +108,8 @@ impl Footpaths {
                     continue;
                 };
                 let to = paths.at(there);
-                if to.distance_squared(start) > reach * reach || !is_open(world, to) {
+                let far = reach.is_some_and(|reach| to.distance_squared(start) > reach * reach);
+                if far || !is_open(world, to) {
                     continue;
                 }
                 let Some(reached) = walk(world, from, feet, to) else {
@@ -198,32 +225,39 @@ impl Footpaths {
     }
 
     /// The way from a point to another, both included; `None` if there is
-    /// none. Always the same for the same two points.
+    /// none, or none worth looking for. Always the same for the same two
+    /// points.
     pub fn way(&self, from: Spot, to: Spot) -> Option<Vec<Spot>> {
         let guess = |spot: Spot| {
             let gap = (self.at(spot) - self.at(to)).abs() / PACE;
             let (long, short) = (gap.max_element() as u32, gap.min_element() as u32);
             long * STRAIGHT + short * (ACROSS - STRAIGHT)
         };
-        let mut cost = vec![u32::MAX; self.heights.len()];
-        let mut before = vec![u32::MAX; self.heights.len()];
+        // What it costs to get to a point, and from which: only of the
+        // points looked at, or a city would be cleared for every way.
+        let mut known = Known::of(self.heights.len());
         let mut open = BinaryHeap::new();
-        cost[from.0 as usize] = 0;
+        known.set(from, (0, from));
         open.push(Reverse((guess(from), from)));
+        let mut looked = 0;
         while let Some(Reverse((promised, spot))) = open.pop() {
             if spot == to {
                 let mut way = vec![to];
                 let mut last = to;
                 while last != from {
-                    last = Spot(before[last.0 as usize]);
+                    last = known.get(last)?.1;
                     way.push(last);
                 }
                 way.reverse();
                 return Some(way);
             }
-            let spent = cost[spot.0 as usize];
-            if promised > spent + guess(spot) {
+            let spent = known.get(spot).map_or(u32::MAX, |(cost, _)| cost);
+            if promised > spent.saturating_add(guess(spot)) {
                 continue;
+            }
+            looked += 1;
+            if looked > MOST_LOOKED {
+                return None;
             }
             for (way, next) in self.ways(spot) {
                 let stride = if way % 2 == 0 { STRAIGHT } else { ACROSS };
@@ -233,14 +267,57 @@ impl Footpaths {
                     NARROW
                 };
                 let total = spent + stride + wall;
-                if total < cost[next.0 as usize] {
-                    cost[next.0 as usize] = total;
-                    before[next.0 as usize] = spot.0;
+                if known.get(next).is_none_or(|(cost, _)| total < cost) {
+                    known.set(next, (total, spot));
                     open.push(Reverse((total + guess(next), next)));
                 }
             }
         }
         None
+    }
+}
+
+/// What it costs to get to a point, and from which: a table for an arena,
+/// only the points looked at for a city (or it would be cleared, all of it,
+/// for every way).
+enum Known {
+    Table(Vec<(u32, Spot)>),
+    Few(BTreeMap<Spot, (u32, Spot)>),
+}
+
+impl Known {
+    /// Lattices larger than this are cities.
+    const ARENA: usize = 200_000;
+
+    fn of(points: usize) -> Self {
+        if points <= Self::ARENA {
+            Self::Table(vec![(u32::MAX, Spot(u32::MAX)); points])
+        } else {
+            Self::Few(BTreeMap::new())
+        }
+    }
+
+    fn get(&self, spot: Spot) -> Option<(u32, Spot)> {
+        match self {
+            Self::Table(table) => table
+                .get(spot.0 as usize)
+                .copied()
+                .filter(|(cost, _)| *cost != u32::MAX),
+            Self::Few(few) => few.get(&spot).copied(),
+        }
+    }
+
+    fn set(&mut self, spot: Spot, value: (u32, Spot)) {
+        match self {
+            Self::Table(table) => {
+                if let Some(place) = table.get_mut(spot.0 as usize) {
+                    *place = value;
+                }
+            }
+            Self::Few(few) => {
+                few.insert(spot, value);
+            }
+        }
     }
 }
 
@@ -300,6 +377,19 @@ mod tests {
         }
         let step = paths.near(fixtures::STEPS_AT + Vec2::X).expect("a step");
         assert_eq!(paths.height(step), 0.5);
+    }
+
+    #[test]
+    fn the_whole_yard_is_walked_from_any_point() {
+        let world = fixtures::world();
+        let whole = Footpaths::everywhere(&world, Vec2::new(-7.3, 4.6));
+        let round = Footpaths::around(&world, Vec2::ZERO, 25.0);
+        assert!(whole.spots().len() >= round.spots().len());
+        let (one, other) = (Vec2::new(-12.0, -12.0), Vec2::new(5.0, 12.0));
+        let from = whole.near(one).expect("a spot");
+        let to = whole.near(other).expect("another");
+        assert!(whole.way(from, to).is_some());
+        assert!(whole.at(from).distance(one) < 0.8);
     }
 
     #[test]

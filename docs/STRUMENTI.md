@@ -36,3 +36,18 @@ Ogni fotogramma dura da mezzo secondo a due: `--capture-fps 6` basta quasi
 sempre. I tempi non dicono niente sulle prestazioni: quelle si misurano
 su un PC vero, con F3. Le schermate si guardano **prima** di dire che una cosa
 grafica funziona.
+
+## Rifare le armi
+
+`assets/armi/*.glb` le costruisce `scripts/armi.py` con Blender usato come
+libreria di Python: forme, usura agli spigoli e mani inguantate sono numeri
+scritti lì. Il disegno è nostro; non si parte da modelli veri.
+
+```sh
+pip install bpy scikit-image pillow
+scripts/armi.py assets/armi --guarda /tmp/armi --crudo   # solo immagini, 2-3 minuti
+scripts/armi.py assets/armi                              # cuoce i fogli: un quarto d'ora per arma
+```
+
+Le misure (mirino, bocca, impugnatura) devono restare quelle di
+`models::measure`, o si mira storto.

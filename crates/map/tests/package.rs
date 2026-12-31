@@ -6,10 +6,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use game_app::scenery::Cover;
 use game_app::session::Session;
 use game_domain::body::{Body, Moves, RADIUS, TALL};
 use game_domain::matter::Matter;
 use game_domain::mind::Level;
+use game_domain::nav::Footpaths;
 use game_domain::rng::DetRng;
 use game_domain::skirmish::{Format, Rules, Skirmish};
 use game_domain::solid::Ray;
@@ -103,7 +105,11 @@ impl Drawing {
             "primitives": [{
                 "attributes": {"POSITION": positions, "NORMAL": normals, "TEXCOORD_0": uvs},
                 "indices": self.accessors.len() - 1,
-                "material": usize::from(matter == "foliage"),
+                "material": match matter {
+                    "foliage" => 1,
+                    _ if name.contains("stains") => 2,
+                    _ => 0,
+                },
             }],
         }));
         if matter != "foliage" {
@@ -130,6 +136,7 @@ impl Drawing {
             "materials": [
                 {"name": "slabs", "pbrMetallicRoughness": look},
                 {"name": "fronds", "alphaMode": "MASK", "doubleSided": true, "pbrMetallicRoughness": look},
+                {"name": "stains", "alphaMode": "BLEND", "pbrMetallicRoughness": look},
             ],
             "images": [{"bufferView": 0, "mimeType": "image/png"}], "textures": [{"source": 0}],
         }))
@@ -188,6 +195,7 @@ fn invented(name: &str, format: u32) -> PathBuf {
     let mut city = Drawing::new();
     city.pane("e00n00_slabs_paving", "paving", (0.0, 0.0), 60.0, 1.0);
     city.pane("e00n00_slabs_moonstone", "moonstone", (0.0, 0.0), 2.0, 5.0);
+    city.pane("e00n00_stains_paving", "paving", (0.0, 0.0), 60.0, 1.1);
     city.pane("e40n00_grass_earth", "earth", (0.0, 0.0), 7000.0, 0.0);
     city.pane("chioma000_fronds_foliage", "foliage", (0.0, 0.0), 1.0, 0.0);
     city.tree(0, (10.0, 5.0));
@@ -206,7 +214,7 @@ fn a_package_becomes_a_city_to_play_in() {
     assert_eq!(city.origin.commit, "abc1234");
 
     let scenery = &city.scenery;
-    assert_eq!((scenery.pieces.len(), scenery.surfaces.len()), (3, 2));
+    assert_eq!((scenery.pieces.len(), scenery.surfaces.len()), (4, 3));
     assert_eq!(
         (scenery.crowns.len(), scenery.trees.len(), scenery.leaves),
         (1, 2, Some(1))
@@ -214,11 +222,12 @@ fn a_package_becomes_a_city_to_play_in() {
     assert_eq!(scenery.trees[1].at, Vec3::new(-10.0, 3.0, -5.0));
     assert_eq!((scenery.far_from, scenery.towards_sun), (70.0, Vec3::Y));
     assert_eq!(scenery.pictures[0].levels, 2);
-    assert!(scenery.surfaces[1].cut_out && !scenery.surfaces[0].cut_out);
+    let covers: Vec<Cover> = scenery.surfaces.iter().map(|one| one.cover).collect();
+    assert_eq!(covers, [Cover::Whole, Cover::CutOut, Cover::Film]);
     // A matter the game does not know yet is still something.
     assert_eq!(scenery.pieces[1].matter, Matter::Other);
 
-    // The lawn up to the horizon and the leaves stop no shot.
+    // The lawn up to the horizon, the leaves and the dirt stop no shot.
     let solid = city.world.solid();
     assert_eq!(solid.triangles(), 4);
     let down = |east: f32| Ray::new(Vec3::new(east, 9.0, -5.0), -Vec3::Y).expect("a ray");
@@ -312,7 +321,9 @@ fn a_crowd_walks_the_real_city() {
             let moves = Moves {
                 forward: Axis::clamped(1.0),
                 sprint: rng.unit() < 0.5,
-                jump: rng.unit() < 0.2,
+                jump: rng.unit() < 0.3,
+                boost: rng.unit() < 0.5,
+                crouch: rng.unit() < 0.3,
                 turn: rng.between(-0.7, 0.7),
                 ..Moves::default()
             };
@@ -324,11 +335,15 @@ fn a_crowd_walks_the_real_city() {
             }
             let ground = world.walkable().terrain().height_at(body.at());
             assert!(
-                body.feet().is_finite() && body.feet() > ground - 0.5,
+                body.feet().is_finite() && body.feet() > ground - 20.0,
                 "somebody fell out of the city at {}",
                 body.at()
             );
             let footing = world.footing(body.at(), body.feet());
+            if world.is_sunk(&body) {
+                // In the river: nobody comes out of there.
+                break;
+            }
             if !body.is_airborne() && footing.matter == Matter::Other {
                 nothing_drawn.push(body.at());
             }
@@ -400,4 +415,64 @@ fn the_real_squares_are_arenas() {
         played += 1;
     }
     assert!(played >= 4);
+}
+
+/// The whole city as one arena: how long it takes to walk it all, and to
+/// find a way across a few streets.
+#[test]
+#[ignore = "needs the package of the map (GAME_MAP)"]
+fn the_whole_city_is_walked_once() {
+    let folder = std::env::var_os("GAME_MAP").expect("GAME_MAP says where the package is");
+    let world = Package(folder.into())
+        .read(&mut |_| ())
+        .expect("the city")
+        .world;
+    let middle = world.place("Piazza Cavour").expect("a place").at;
+    let started = std::time::Instant::now();
+    let paths = Arc::new(Footpaths::everywhere(&world, middle));
+    println!(
+        "{} spots in {:.1} s",
+        paths.spots().len(),
+        started.elapsed().as_secs_f32()
+    );
+    let mut rng = DetRng::new(4);
+    let (mut slowest, mut found) = (0.0_f32, 0);
+    for _ in 0..300 {
+        let from = paths.any(&mut rng).expect("a spot");
+        let off = Vec2::new(rng.between(-70.0, 70.0), rng.between(-70.0, 70.0));
+        let Some(to) = paths.near(paths.at(from) + off) else {
+            continue;
+        };
+        let started = std::time::Instant::now();
+        found += usize::from(paths.way(from, to).is_some());
+        slowest = slowest.max(started.elapsed().as_secs_f32());
+    }
+    println!("{found} ways, the slowest in {:.2} ms", slowest * 1000.0);
+
+    // A match in it: the others stay around who plays.
+    let rules = Rules::usual(Format::Everyone, Level::Normal);
+    let mut game = Skirmish::across(&world, Arc::clone(&paths), rules, 3);
+    let (mut events, mut slowest, mut far) = (Vec::new(), 0.0_f32, 0.0_f32);
+    let started = std::time::Instant::now();
+    for _ in 0..60 * 120 {
+        let step = std::time::Instant::now();
+        game.step(&world, &Moves::default(), Hands::default(), &mut events);
+        slowest = slowest.max(step.elapsed().as_secs_f32());
+        let me = game.fighters()[0].body().at();
+        let others = game.fighters().iter().skip(1).filter(|one| one.is_up());
+        let nearest = others
+            .map(|one| one.body().at().distance(me))
+            .fold(f32::MAX, f32::min);
+        if nearest < f32::MAX {
+            far = far.max(nearest);
+        }
+    }
+    let downs: Vec<_> = game.tallies().iter().map(|tally| tally.downs).collect();
+    println!(
+        "a match: {:.3} ms a step (slowest {:.1}), downs {downs:?}, the nearest never farther than {far:.0} m",
+        started.elapsed().as_secs_f32() / 7.2,
+        slowest * 1000.0
+    );
+    assert!(downs.iter().sum::<u32>() > 4 && far < 200.0);
+    assert!(paths.spots().len() > 200_000 && found > 100);
 }

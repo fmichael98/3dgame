@@ -11,6 +11,7 @@ use std::sync::Arc;
 use bevy::prelude::*;
 use game_app::domain::fighter::Fighter;
 use game_app::domain::math::{lerp, wrap_angle};
+use game_app::domain::nav::Footpaths;
 use game_app::domain::units::TICK_RATE;
 use game_app::domain::world::World;
 use game_app::ports::Origin;
@@ -45,7 +46,11 @@ pub enum Step {
 #[derive(Resource, Debug, Clone)]
 pub struct Town(pub Arc<World>);
 
-/// The places with room for a match.
+/// The paths of the whole city, once somebody has walked them.
+#[derive(Resource, Debug, Clone)]
+pub struct CityPaths(pub Arc<Footpaths>);
+
+/// The places with room for a match, and the one that is all of them.
 #[derive(Resource, Debug, Clone)]
 pub struct Arenas(pub Vec<String>);
 
@@ -79,6 +84,7 @@ impl Asked {
         input.moves.turn = pressed.moves.turn;
         input.moves.tilt = pressed.moves.tilt;
         input.moves.jump |= pressed.moves.jump;
+        input.moves.ghost = pressed.moves.ghost;
         input.hands.trigger |= pressed.hands.trigger;
         input.hands.reload |= pressed.hands.reload;
         input.hands.take = pressed.hands.take;
@@ -169,6 +175,15 @@ impl Seen {
         }
     }
 
+    /// Nothing moves while the game waits: without this, what is drawn would
+    /// go back and forth between the last two steps, sixty times a second.
+    fn rest(&mut self) {
+        self.before = self.now;
+        for (before, now) in &mut self.people {
+            *before = *now;
+        }
+    }
+
     fn follow(&mut self, session: &session::Session) {
         for ((before, now), fighter) in self.people.iter_mut().zip(session.fighters()) {
             *before = *now;
@@ -220,6 +235,7 @@ fn tick(
 ) {
     if paused.0 {
         *asked = Asked::default();
+        seen.rest();
         return;
     }
     session.0.step(&asked.take());
@@ -251,6 +267,28 @@ mod tests {
         assert_eq!(asked.take(), Input::default());
         asked.held.hands.trigger = true;
         assert!(asked.take().hands.trigger && asked.take().hands.trigger);
+    }
+
+    #[test]
+    fn nothing_shakes_while_the_game_waits() {
+        let stand = |east: f32| Stand {
+            feet: Vec3::new(east, 0.0, 0.0),
+            ..Stand::default()
+        };
+        let eyes = |east: f32| Eyes {
+            at: Vec3::new(east, 1.7, 0.0),
+            ..Eyes::default()
+        };
+        let mut seen = Seen {
+            before: eyes(1.0),
+            now: eyes(1.1),
+            people: vec![(stand(4.0), stand(4.2))],
+        };
+        seen.rest();
+        for part in [0.0, 0.4, 0.99] {
+            assert_eq!(seen.between(part).at.x, 1.1);
+            assert_eq!(seen.stand(0, part).feet.x, 4.2);
+        }
     }
 
     #[test]

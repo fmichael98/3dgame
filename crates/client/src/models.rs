@@ -1,5 +1,7 @@
-//! The shapes of the guns, made here from a few solids. Guns of ours: no
-//! real maker and no real model is copied.
+//! The shapes of the guns as they are seen in the hands of others, made here
+//! from a few solids; those in one's own hands are read from `assets/armi`,
+//! made by `scripts/armi.py` with the same measures. Guns of ours: no real
+//! maker and no real model is copied.
 //!
 //! Metres; the barrel looks to −Z, up is +Y, right is +X. The origin is
 //! above the grip.
@@ -20,10 +22,6 @@ pub enum Finish {
     Polymer,
     /// Sand coloured polymer.
     Sand,
-    /// Leather and cloth of the gloves.
-    Glove,
-    /// The sleeves.
-    Sleeve,
     /// The lens of the sight.
     Lens,
     /// The red dot.
@@ -34,13 +32,11 @@ pub enum Finish {
 
 impl Finish {
     /// Every finish.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 7] = [
         Self::Steel,
         Self::Bright,
         Self::Polymer,
         Self::Sand,
-        Self::Glove,
-        Self::Sleeve,
         Self::Lens,
         Self::Dot,
         Self::Point,
@@ -59,8 +55,6 @@ impl Finish {
             Self::Bright => solid(Color::srgb(0.52, 0.52, 0.53), 0.95, 0.3),
             Self::Polymer => solid(Color::srgb(0.115, 0.118, 0.125), 0.0, 0.58),
             Self::Sand => solid(Color::srgb(0.47, 0.4, 0.29), 0.0, 0.66),
-            Self::Glove => solid(Color::srgb(0.16, 0.155, 0.15), 0.0, 0.85),
-            Self::Sleeve => solid(Color::srgb(0.27, 0.29, 0.22), 0.0, 0.95),
             Self::Point => solid(Color::srgb(0.62, 0.95, 0.4), 0.0, 0.5),
             Self::Lens => StandardMaterial {
                 base_color: Color::srgba(0.35, 0.55, 0.65, 0.1),
@@ -237,13 +231,18 @@ impl Shape {
     }
 }
 
-/// A gun: its parts, the magazine apart (it comes out), and its measures.
+/// A gun: its parts, the magazine apart (it comes out).
 #[derive(Debug)]
 pub struct Model {
     /// What stays together.
     pub body: Vec<(Finish, Shape)>,
     /// What comes out when reloading.
     pub magazine: Vec<(Finish, Shape)>,
+}
+
+/// Where the things of a gun are.
+#[derive(Debug, Clone, Copy)]
+pub struct Measure {
     /// How high the line of the sights is.
     pub sight: f32,
     /// Where shots come out.
@@ -262,11 +261,21 @@ pub fn model(gun: Gun) -> Model {
     }
 }
 
-/// Where the shots of a gun come out, in its measures.
-pub fn muzzle(gun: Gun) -> Vec3 {
+/// The measures of a gun, those of `scripts/armi.py` too.
+pub fn measure(gun: Gun) -> Measure {
     match gun {
-        Gun::Corso => v(0.0, 0.03, -0.65),
-        Gun::Pigna => v(0.0, 0.021, -0.18),
+        Gun::Corso => Measure {
+            sight: CORSO_SIGHT,
+            muzzle: v(0.0, 0.03, -0.65),
+            hip: v(0.115, -0.135, -0.3),
+            aimed: -0.17,
+        },
+        Gun::Pigna => Measure {
+            sight: 0.0445,
+            muzzle: v(0.0, 0.021, -0.18),
+            hip: v(0.1, -0.115, -0.33),
+            aimed: -0.36,
+        },
     }
 }
 
@@ -274,30 +283,22 @@ fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
-/// A glove: a palm, four fingers around something along Z, a thumb, and the
-/// sleeve that leaves the picture. `side` is where the palm is: 1 right.
-fn hand(glove: &mut Shape, sleeve: &mut Shape, at: Vec3, girth: f32, side: f32, elbow: Vec3) {
-    let palm = at + v(side * (girth + 0.010), -0.004, 0.0);
-    glove.block(palm, v(0.026, 0.05, 0.082), 0.009);
-    for finger in 0..4 {
-        let z = at.z - 0.031 + 0.0205 * finger as f32;
-        let knuckle = v(at.x + side * (girth + 0.006), at.y - 0.026, z);
-        let bend = v(at.x - side * girth * 0.35, at.y - girth - 0.012, z);
-        let tip = v(at.x - side * (girth + 0.008), at.y - girth * 0.2, z);
-        glove.tube(knuckle, bend, (0.0108, 0.0104), 8);
-        glove.tube(bend, tip, (0.0104, 0.0088), 8);
+/// What one looks through while aiming with a gun, and the dot in it.
+pub fn glass(gun: Gun) -> Vec<(Finish, Shape)> {
+    let (mut lens, mut dot) = (Shape::default(), Shape::default());
+    match gun {
+        Gun::Corso => {
+            let on_axis = |z: f32| v(0.0, CORSO_SIGHT, z);
+            lens.tube(on_axis(-0.0812), on_axis(-0.0815), (0.0213, 0.0213), 40);
+            dot.tube(on_axis(-0.0785), on_axis(-0.0787), (0.0007, 0.0007), 12);
+            vec![(Finish::Lens, lens), (Finish::Dot, dot)]
+        }
+        Gun::Pigna => Vec::new(),
     }
-    let thumb = palm + v(-side * 0.004, 0.022, 0.018);
-    glove.tube(
-        thumb,
-        thumb + v(-side * 0.008, 0.012, -0.045),
-        (0.012, 0.0095),
-        8,
-    );
-    let wrist = palm + v(side * 0.004, -0.012, 0.045);
-    glove.tube(wrist, wrist + (elbow - wrist) * 0.22, (0.027, 0.031), 12);
-    sleeve.tube(wrist + (elbow - wrist) * 0.2, elbow, (0.036, 0.055), 14);
 }
+
+/// How high the red dot of the rifle is.
+const CORSO_SIGHT: f32 = 0.103;
 
 /// The assault rifle.
 #[expect(
@@ -306,8 +307,6 @@ fn hand(glove: &mut Shape, sleeve: &mut Shape, at: Vec3, girth: f32, side: f32, 
 )]
 fn corso() -> Model {
     let [mut steel, mut bright, mut polymer, mut sand] =
-        core::array::from_fn::<_, 4, _>(|_| Shape::default());
-    let [mut glove, mut sleeve, mut lens, mut dot] =
         core::array::from_fn::<_, 4, _>(|_| Shape::default());
 
     // Receiver: the upper part of steel, the lower of polymer.
@@ -443,8 +442,8 @@ fn corso() -> Model {
         let z = 0.044 - 0.0137 * tooth as f32;
         steel.block(v(0.0, 0.0625, z), v(0.021, 0.005, 0.0075), 0.0012);
     }
-    // The sight: a short pipe on a base, a lens, a dot on its axis.
-    let sight = 0.103;
+    // The sight: a short pipe on a base, seen through.
+    let sight = CORSO_SIGHT;
     polymer.block(v(0.0, 0.0725, -0.055), v(0.026, 0.016, 0.05), 0.003);
     polymer.pipe(v(0.0, sight, -0.055), (0.0205, 0.0245), 0.056, 28);
     polymer.tube(
@@ -452,18 +451,6 @@ fn corso() -> Model {
         v(0.034, sight, -0.055),
         (0.008, 0.007),
         14,
-    );
-    lens.tube(
-        v(0.0, sight, -0.0795),
-        v(0.0, sight, -0.0798),
-        (0.0206, 0.0206),
-        28,
-    );
-    dot.tube(
-        v(0.0, sight, -0.0785),
-        v(0.0, sight, -0.0787),
-        (0.0007, 0.0007),
-        12,
     );
     // A lamp on the side.
     polymer.tube(
@@ -473,24 +460,6 @@ fn corso() -> Model {
         14,
     );
     steel.block(v(-0.027, 0.034, -0.385), v(0.01, 0.016, 0.03), 0.002);
-
-    // Right hand on the grip, left hand under the handguard.
-    hand(
-        &mut glove,
-        &mut sleeve,
-        v(0.0, -0.062, 0.068),
-        0.016,
-        1.0,
-        v(0.12, -0.2, 0.42),
-    );
-    hand(
-        &mut glove,
-        &mut sleeve,
-        v(0.0, 0.022, -0.32),
-        0.027,
-        -1.0,
-        v(-0.17, -0.2, 0.1),
-    );
 
     let mut inside = Shape::default();
     // The magazine curves forwards.
@@ -531,28 +500,15 @@ fn corso() -> Model {
             (Finish::Bright, bright),
             (Finish::Polymer, polymer),
             (Finish::Sand, sand),
-            (Finish::Glove, glove),
-            (Finish::Sleeve, sleeve),
-            (Finish::Lens, lens),
-            (Finish::Dot, dot),
         ],
         magazine: vec![(Finish::Polymer, inside)],
-        sight,
-        muzzle: muzzle(Gun::Corso),
-        hip: v(0.115, -0.135, -0.3),
-        aimed: -0.125,
     }
 }
 
 /// The pistol.
-#[expect(
-    clippy::too_many_lines,
-    reason = "a list of parts, read from top to bottom"
-)]
 fn pigna() -> Model {
     let [mut steel, mut bright, mut polymer, mut point] =
         core::array::from_fn::<_, 4, _>(|_| Shape::default());
-    let [mut glove, mut sleeve] = core::array::from_fn::<_, 2, _>(|_| Shape::default());
     // Slide with its serrations, barrel, frame.
     steel.block(v(0.0, 0.022, -0.068), v(0.027, 0.031, 0.196), 0.005);
     for cut in 0..6 {
@@ -615,7 +571,6 @@ fn pigna() -> Model {
         0.001,
     );
     // Sights: two posts behind, one in front, a dot on each.
-    let sight = 0.0445;
     for side in [-1.0, 1.0] {
         steel.block(
             v(side * 0.0068, 0.0415, 0.02),
@@ -637,23 +592,6 @@ fn pigna() -> Model {
         10,
     );
 
-    hand(
-        &mut glove,
-        &mut sleeve,
-        v(0.0, -0.045, 0.03),
-        0.0145,
-        1.0,
-        v(0.13, -0.17, 0.4),
-    );
-    hand(
-        &mut glove,
-        &mut sleeve,
-        v(-0.004, -0.056, 0.012),
-        0.022,
-        -1.0,
-        v(-0.2, -0.2, 0.33),
-    );
-
     let mut inside = Shape::default();
     inside.plate(
         &[(0.05, -0.095), (0.054, -0.116), (0.0, -0.124), (0.0, -0.1)],
@@ -666,15 +604,9 @@ fn pigna() -> Model {
             (Finish::Steel, steel),
             (Finish::Bright, bright),
             (Finish::Polymer, polymer),
-            (Finish::Glove, glove),
-            (Finish::Sleeve, sleeve),
             (Finish::Point, point),
         ],
         magazine: vec![(Finish::Steel, inside)],
-        sight,
-        muzzle: muzzle(Gun::Pigna),
-        hip: v(0.1, -0.115, -0.33),
-        aimed: -0.36,
     }
 }
 
@@ -714,7 +646,7 @@ mod tests {
     #[test]
     fn every_gun_is_solid_and_shoots_from_its_front() {
         for gun in Gun::ALL {
-            let model = model(gun);
+            let (model, muzzle) = (model(gun), measure(gun).muzzle);
             for (finish, shape) in model.body.iter().chain(&model.magazine) {
                 assert!(volume(shape) > 0.0, "{gun:?} {finish:?}");
             }
@@ -724,11 +656,7 @@ mod tests {
                 .flat_map(|(_, shape)| &shape.positions)
                 .map(|corner| corner[2])
                 .fold(0.0, f32::min);
-            assert!(
-                model.muzzle.z <= front,
-                "{gun:?}: {} and {front}",
-                model.muzzle.z
-            );
+            assert!(muzzle.z <= front, "{gun:?}: {} and {front}", muzzle.z);
         }
     }
 }

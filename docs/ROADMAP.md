@@ -14,13 +14,15 @@ request piccola. Finito, si spunta qui nella stessa pull request.
 
 - [x] La mappa in Bevy, un'arma in mano, bersagli, segni per materia, suoni, prova a tempo
 - [ ] **Misurare sul PC dell'autore** (F3, piazza e Corso, `medium` e `high`) e scrivere i numeri in `docs/PRESTAZIONI.md`
-- [ ] Aggrapparsi: superare muretti fino a 1,2 m tenendo premuto Spazio (`body`)
+- [x] Scavalcare: in salto Ctrl tira su le gambe; con il balzo si passano due metri e mezzo (`body`)
+- [x] Volo libero (V), cannocchiale (C e rotella)
 - [x] Menu e impostazioni: mouse, campo visivo, volume, grafica; salvate in un file dell'utente (`ports::Drawer`)
 - [x] La notte, con le luci della mappa; il giorno si sceglie dal menu
-- [ ] Modelli veri per armi e mani, al posto dei solidi di `models.rs` (decidere la fonte con l'autore: licenza CC0, o fatti apposta; Higgsfield rifiuta le immagini di armi)
+- [x] Modelli dettagliati per armi e mani, fatti da noi con Blender (`scripts/armi.py`); quelli di `models.rs` restano in mano agli altri
+- [ ] La mano sinistra che cambia davvero il caricatore, l'otturatore che si muove sparando: due pezzi in più in `scripts/armi.py`
 - [x] Passi e colpi veri (Kenney, CC0)
 - [ ] Spari veri: basta mettere `assets/suoni/sparo_corso.wav` e gli altri nomi di `sound.rs`, quelli che mancano restano calcolati
-- [ ] Una mitraglietta e un fucile a pompa: `Gun::ALL`, `models.rs`, la posa in `scripts/personaggio.py`
+- [ ] Una mitraglietta e un fucile a pompa: `Gun::ALL`, `models.rs`, la forma in `scripts/armi.py`, la posa in `scripts/personaggio.py`
 
 ## 3. Prestazioni e luce
 
@@ -31,6 +33,7 @@ request piccola. Finito, si spunta qui nella stessa pull request.
 - [ ] Luce indiretta: sonde per zona, calcolate una volta
 - [ ] DLSS (funzione `dlss` di Bevy) sulle RTX; altrimenti TAA o FSR
 - [ ] Riflessi di vetri e acqua
+- [ ] Texture che non si ripetono: lo shader descritto in `docs/PACCHETTO.md` della mappa («Non far vedere che si ripete»)
 
 ## 4. Giocare contro qualcuno
 
@@ -40,7 +43,12 @@ request piccola. Finito, si spunta qui nella stessa pull request.
 - [x] Avversari guidati dal computer (`mind`): vedono, sentono, si riparano, sbagliano come una mano che trema
 - [x] Personaggio 3D animato (`people`)
 - [x] Tutti contro tutti e a squadre, tre difficoltà, menu, tabellone
-- [ ] **Regolare gli avversari** dopo le prove dell'autore: `Level::skill` e `Level::damage` in `mind.rs`
+- [x] Tutta la città come campo (`skirmish::Field::City`): i percorsi di tutta la mappa si camminano una volta al caricamento
+- [x] Balzo tenendo Spazio
+- [x] Minimappa disegnata dai triangoli della città (`chart`), grande con M
+- [x] Interfaccia ridisegnata: menu, punti, vita, colpi, cronaca
+- [ ] In città una ricerca di percorso lunga costa fino a 5–10 ms: cercarla a pezzi, su più passi
+- [x] Avversari meno infallibili, dopo la prima prova: `Level::skill` e `Level::damage` in `mind.rs`; un test dice quanto dura chi sta fermo
 - [ ] Granate; una seconda vita per l'arma (accessori)
 - [ ] Obiettivi: tenere una piazza, portare qualcosa
 

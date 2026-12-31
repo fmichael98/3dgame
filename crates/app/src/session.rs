@@ -12,13 +12,16 @@ use game_domain::event::PLAYER;
 pub use game_domain::event::{Event, MatchEvent, Struck, Who};
 use game_domain::fighter::Fighter;
 use game_domain::math::to_plan;
+use game_domain::nav::Footpaths;
 use game_domain::range::{Phase, Range, RangeError, RangeEvent};
-use game_domain::skirmish::{self, REACH, Rules, Skirmish, SkirmishError};
+use game_domain::skirmish::{self, Field, REACH, Rules, Skirmish, SkirmishError};
 use game_domain::solid::Ray;
 use game_domain::weapon::{Arms, Gun, Hands, Report};
 use game_domain::world::{Place, PlaceKind, World};
 use glam::Vec2;
 use thiserror::Error;
+
+use crate::settings::EVERYWHERE;
 
 /// What the player asks for in one step.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -75,6 +78,12 @@ pub fn arenas(world: &World) -> Vec<String> {
     chosen.into_iter().map(|place| place.name.clone()).collect()
 }
 
+/// The paths of the whole city, from its first place. Slow: seconds.
+pub fn whole_city(world: &World) -> Arc<Footpaths> {
+    let from = world.places().first().map_or(Vec2::ZERO, |place| place.at);
+    Arc::new(Footpaths::everywhere(world, from))
+}
+
 /// Why a game does not begin.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum BeginError {
@@ -113,14 +122,40 @@ impl Session {
         mode: Mode,
         seed: u64,
     ) -> Result<Self, BeginError> {
-        let place = world
-            .place(place)
-            .ok_or_else(|| BeginError::NoSuchPlace(place.to_owned()))?;
+        Self::begin_on(world, None, place, mode, seed)
+    }
+
+    /// The same, with the paths of the whole city if somebody has walked
+    /// them already: without, a match in the city walks them now (seconds).
+    pub fn begin_on(
+        world: Arc<World>,
+        city: Option<Arc<Footpaths>>,
+        place: &str,
+        mode: Mode,
+        seed: u64,
+    ) -> Result<Self, BeginError> {
+        let named = |name: &str| {
+            let place = world.place(name);
+            place.ok_or_else(|| BeginError::NoSuchPlace(name.to_owned()))
+        };
         let game = match mode {
-            Mode::Range => Self::range_at(&world, place, seed)?,
-            Mode::Skirmish(rules) => {
-                Game::Skirmish(Box::new(Skirmish::around(&world, place, rules, seed)?))
+            // Targets are laid somewhere: the first place will do.
+            Mode::Range if place == EVERYWHERE => {
+                let first = world.places().first();
+                let first = first.ok_or_else(|| BeginError::NoSuchPlace(place.to_owned()))?;
+                Self::range_at(&world, first, seed)?
             }
+            Mode::Range => Self::range_at(&world, named(place)?, seed)?,
+            Mode::Skirmish(rules) if rules.field == Field::City => {
+                let city = city.unwrap_or_else(|| whole_city(&world));
+                Game::Skirmish(Box::new(Skirmish::across(&world, city, rules, seed)))
+            }
+            Mode::Skirmish(rules) => Game::Skirmish(Box::new(Skirmish::around(
+                &world,
+                named(place)?,
+                rules,
+                seed,
+            )?)),
         };
         Ok(Self {
             game,
@@ -279,7 +314,8 @@ fn shoot_at_targets(
             me.refill();
         }
     }
-    if input.back {
+    // Who falls in the river starts again from where one shoots.
+    if input.back || world.is_sunk(me.body()) {
         let (stand, yaw) = range.stand();
         me.stand_at(world, stand, yaw);
     }
@@ -495,6 +531,20 @@ mod tests {
         game.step(&again);
         assert!(matches!(phase(&game), skirmish::Phase::Warmup(_)));
         assert!(game.player().is_up());
+    }
+
+    #[test]
+    fn a_match_in_the_whole_city_needs_no_place() {
+        let rules = Rules {
+            field: Field::City,
+            ..Rules::usual(Format::Sides, Level::Easy)
+        };
+        let world = Arc::new(fixtures::world());
+        let mode = Mode::Skirmish(rules);
+        let game = Session::begin(Arc::clone(&world), EVERYWHERE, mode, 2).expect("a match");
+        assert_eq!(game.fighters().len(), 10);
+        let range = Session::begin(world, EVERYWHERE, Mode::Range, 2).expect("a range");
+        assert!(range.range().is_some());
     }
 
     #[test]

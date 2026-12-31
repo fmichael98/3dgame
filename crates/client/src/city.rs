@@ -18,7 +18,7 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat, T
 use bevy::tasks::ComputeTaskPool;
 use game_app::domain::matter::Matter;
 use game_app::domain::rng::DetRng;
-use game_app::scenery::{self, Content, Lamp, Picture, Scenery, Surface, Tree};
+use game_app::scenery::{self, Content, Cover, Lamp, Picture, Scenery, Surface, Tree};
 
 use crate::night::{self, HourlyLooks, Lamps, PaintedSky};
 
@@ -150,7 +150,7 @@ fn is_flat_ground(piece: &scenery::Piece) -> bool {
 
 fn image_of(picture: Picture) -> Image {
     let format = match picture.content {
-        Content::Colour | Content::CutOut => TextureFormat::Rgba8UnormSrgb,
+        Content::Colour | Content::CutOut | Content::Film => TextureFormat::Rgba8UnormSrgb,
         Content::Data => TextureFormat::Rgba8Unorm,
     };
     let size = Extent3d {
@@ -275,7 +275,11 @@ pub fn prepare(scenery: Scenery) -> Prepared {
                 let name = surfaces
                     .get(piece.surface)
                     .map_or("", |surface| surface.name.as_str());
+                let film = surfaces
+                    .get(piece.surface)
+                    .is_some_and(|surface| surface.cover == Cover::Film);
                 let size = match name {
+                    _ if film => CityPiece::Fine,
                     "metal" | "shutter" | "wood" => CityPiece::Fine,
                     _ => CityPiece::Large,
                 };
@@ -284,7 +288,7 @@ pub fn prepare(scenery: Scenery) -> Prepared {
                     "glass" => OPEN,
                     _ => 0.0,
                 };
-                scope.spawn(async move { dress_piece(piece, size, awake) });
+                scope.spawn(async move { dress_piece(piece, size, awake, film) });
             }
         })
         .into_iter()
@@ -323,9 +327,9 @@ pub fn prepare(scenery: Scenery) -> Prepared {
 }
 
 /// A piece of the package, whole, or divided by who is awake behind it.
-fn dress_piece(piece: scenery::Piece, size: CityPiece, awake: f32) -> Vec<Dressed> {
-    let casts_shadow = !is_flat_ground(&piece);
-    let paved = matches!(piece.matter, Matter::Paving | Matter::Asphalt);
+fn dress_piece(piece: scenery::Piece, size: CityPiece, awake: f32, film: bool) -> Vec<Dressed> {
+    let casts_shadow = !film && !is_flat_ground(&piece);
+    let paved = !film && matches!(piece.matter, Matter::Paving | Matter::Asphalt);
     let surface = piece.surface;
     let whole = |mesh, shine| Dressed {
         surface,
@@ -361,7 +365,15 @@ fn material_of(surface: &Surface, pictures: &[Handle<Image>]) -> StandardMateria
         metallic: 0.0,
         ..default()
     };
-    if surface.cut_out {
+    if surface.cover == Cover::Film {
+        return StandardMaterial {
+            alpha_mode: AlphaMode::Blend,
+            // Six millimetres are not enough from the other side of a square.
+            depth_bias: 8.0,
+            ..base
+        };
+    }
+    if surface.cover == Cover::CutOut {
         // The normals of leaves say how the crown faces, not the card: they
         // must not be turned for who sees its back (`double_sided`).
         return StandardMaterial {
@@ -525,20 +537,25 @@ mod tests {
 
     #[test]
     fn leaves_have_holes_and_unknown_surfaces_are_just_drawn() {
-        let surface = |name: &str, cut_out| Surface {
+        let surface = |name: &str, cover| Surface {
             name: name.to_owned(),
             base: [1.0; 4],
             roughness: 1.0,
             colour: Some(0),
             relief: Some(9),
             occlusion_roughness: None,
-            cut_out,
+            cover,
         };
         let pictures = [Handle::default()];
-        let leaves = material_of(&surface("fronds", true), &pictures);
+        let leaves = material_of(&surface("fronds", Cover::CutOut), &pictures);
         assert!(leaves.cull_mode.is_none() && !leaves.double_sided);
-        let new = material_of(&surface("moonstone", false), &pictures);
+        let new = material_of(&surface("moonstone", Cover::Whole), &pictures);
         assert!(new.base_color_texture.is_some() && new.normal_map_texture.is_none());
+        let dirt = material_of(&surface("stains", Cover::Film), &pictures);
+        assert_eq!(
+            (dirt.alpha_mode, new.alpha_mode),
+            (AlphaMode::Blend, AlphaMode::Opaque)
+        );
     }
 
     #[test]

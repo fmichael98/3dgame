@@ -14,7 +14,7 @@ Se si chiude senza dire niente, aprilo da un terminale con `3dgame.exe --windowe
 - **A squadre**: Borgo contro Marina, cinque contro cinque; vince chi arriva a 50.
 - **Poligono**: bersagli, e una prova a tempo di un minuto.
 
-Ogni partita dura al massimo cinque minuti. Il luogo si sceglie dal menu: piazza Cavour, piazza Tre Martiri e gli altri posti con abbastanza spazio. Di notte, o di giorno.
+Ogni partita dura al massimo cinque minuti. Il luogo si sceglie dal menu: piazza Cavour, piazza Tre Martiri e gli altri posti con abbastanza spazio, oppure **Tutta la città**: si parte da un luogo a caso, senza confini, e gli avversari tornano sempre intorno a te. Di notte, o di giorno.
 
 ## Comandi
 
@@ -22,12 +22,15 @@ Ogni partita dura al massimo cinque minuti. Il luogo si sceglie dal menu: piazza
 |---|---|
 | W A S D | muoversi |
 | Maiusc | correre |
-| Spazio | saltare |
-| Ctrl (o C) | abbassarsi; in corsa, scivolare |
+| Spazio | saltare; tenuto premuto, un balzo più alto |
+| Ctrl | abbassarsi; in corsa, scivolare; in salto, tirare su le gambe e scavalcare |
+| C | cannocchiale, finché si tiene; la rotella cambia l'ingrandimento |
+| V | volo libero attraverso i muri: si va dove si guarda, Spazio sale, Ctrl scende, Maiusc corre. Nessuno ti vede né ti colpisce |
 | Mouse sinistro / destro | sparare / mirare |
 | R | ricaricare |
 | 1, 2, Q | cambiare arma |
 | F | torcia |
+| M | la mappa grande, finché si tiene |
 | Tab | classifica |
 | E | dopo una partita: rivincita; al poligono: prova a tempo |
 | T | al poligono: tornare al posto di tiro |
@@ -40,9 +43,15 @@ Le impostazioni (mouse, campo visivo, volume, grafica) restano salvate in `%APPD
 
 `--quality low|medium|high`, `--windowed`, `--size 1920x1080`, `--vsync`, `--map CARTELLA`, `--now` (salta il menu), `--mode tutti|squadre|poligono`, `--place "Piazza Tre Martiri"`, `--level facili|normali|difficili`, `--hour notte|giorno`, `--seed N`.
 
+Chi cade nel fiume va a terra e rientra.
+
+## La minimappa
+
+In alto a sinistra, girata come si guarda. L'arancione sei tu; azzurri i compagni; rossi gli avversari, per due secondi dopo che hanno sparato.
+
 ## Che cosa ci serve sapere
 
 - I numeri di **F3** in piazza Cavour e in piazza Tre Martiri, con la grafica alta e con la media.
-- Se gli avversari sono troppo bravi o troppo scarsi.
+- Se gli avversari sono troppo bravi o troppo scarsi: uno solo «facile» mette circa 15 secondi ad abbattere chi sta fermo allo scoperto, uno «normale» 5, uno «difficile» 2.
 - Se gli spari e i passi suonano bene: qui nessuno li ha ancora ascoltati.
 - Dove ci si incastra, o dove si incastra un avversario: F3 dà est e nord, bastano quelli.

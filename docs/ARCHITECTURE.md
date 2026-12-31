@@ -64,6 +64,7 @@ ciò che servirà al server. C'è un test che lo controlla.
 | `range::Phase` | un punteggio senza una prova, un conto alla rovescia dopo la fine |
 | `target::Pose` | colpire un bersaglio a terra |
 | `body::Gait` | correre abbassati |
+| `scenery::Cover` | una superficie insieme forata e a velo |
 | `fighter::Vitals` | essere a terra con della vita, o in piedi senza |
 | `settings::Dial` | un'impostazione fuori scala |
 
@@ -74,7 +75,9 @@ sono la **stessa cosa**: un avversario (`mind::Mind`) non sposta il corpo e non
 decide se colpisce, **preme i tasti** (`Moves`, `Hands`) dello stesso corpo.
 Sbaglia perché la mano gli trema, si stanca di stare fermo, sente gli spari.
 I percorsi (`nav::Footpaths`) si camminano una volta per arena, con le stesse
-regole di un corpo.
+regole di un corpo; quelli di tutta la città (2,7 milioni di punti, una decina
+di secondi su un core) si camminano una volta sola, mentre la città si
+carica, e si passano a ogni partita senza confini.
 
 Ordine di un passo di `Skirmish`: le menti decidono, tutti si muovono, poi i
 colpi, tutti insieme; poi chi torna, poi l'orologio.

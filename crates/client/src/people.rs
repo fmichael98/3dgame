@@ -23,7 +23,7 @@ use game_app::session::Event;
 
 use crate::flow::{Happened, Screen, Seen, Session, Step};
 use crate::look::palette;
-use crate::models::{self, Finish, Shape};
+use crate::models::{self, Shape};
 
 /// The figure, beside the other assets.
 const FIGURE: &str = "personaggi/combattente.glb";
@@ -217,13 +217,6 @@ fn sew(
             .body
             .into_iter()
             .chain(model.magazine)
-            // Hands and sleeves are those of the figure.
-            .filter(|(finish, _)| {
-                !matches!(
-                    finish,
-                    Finish::Glove | Finish::Sleeve | Finish::Dot | Finish::Lens
-                )
-            })
             .map(|(finish, shape)| (meshes.add(shape.mesh()), materials.add(finish.material())))
             .collect()
     });
@@ -656,7 +649,7 @@ impl Muzzles<'_, '_> {
     pub fn of(&self, who: Who, gun: Gun) -> Option<Vec3> {
         let (_, rig) = self.people.iter().find(|(person, _)| person.0 == who)?;
         let held = self.places.get(rig.guns[gun as usize]).ok()?;
-        Some(held.transform_point(models::muzzle(gun)))
+        Some(held.transform_point(models::measure(gun).muzzle))
     }
 }
 

@@ -15,6 +15,10 @@ pub const STEPS_AT: Vec2 = Vec2::new(-10.0, 10.0);
 pub const ARCH_AT: Vec2 = Vec2::new(-10.0, -10.0);
 /// On a parapet one metre high.
 pub const PARAPET_AT: Vec2 = Vec2::new(0.0, 15.0);
+/// A point over the water, a metre and a half below.
+pub const POND_AT: Vec2 = Vec2::new(0.0, -28.5);
+/// The middle of a fence two metres and a half high.
+pub const FENCE_AT: Vec2 = Vec2::new(-20.0, -4.0);
 /// In the middle of a road drawn 12 cm lower.
 pub const ROAD_AT: Vec2 = Vec2::new(0.0, -20.0);
 /// Half the side of the yard.
@@ -68,6 +72,14 @@ pub fn yard() -> Walkable {
             ..stretch(ARCH_AT - across, ARCH_AT + across, Vec2::Y, 5.0)
         },
         stretch(PARAPET_AT - across, PARAPET_AT + across, Vec2::Y, 1.0),
+        stretch(FENCE_AT - across, FENCE_AT + across, Vec2::Y, 2.5),
+        // The bank of the water: never climbed.
+        stretch(
+            Vec2::new(-HALF, -27.0),
+            Vec2::new(HALF, -27.0),
+            Vec2::Y,
+            f32::INFINITY,
+        ),
         // The side of the second step, for who comes from the east.
         Obstacle {
             against: Against::Feet,
@@ -85,7 +97,7 @@ pub fn yard() -> Walkable {
             (0..30)
                 .map(|column| {
                     let at = corner + (Vec2::new(column as f32, row as f32) + 0.5) * 2.0;
-                    !(at.x > 10.0 && at.y.abs() < 8.0)
+                    at.y > -26.0 && !(at.x > 10.0 && at.y.abs() < 8.0)
                 })
                 .collect()
         })
@@ -114,7 +126,8 @@ pub fn world() -> World {
             .map(|(east, north)| to_world(Vec2::new(east, north), height));
         pane(corners, matter, &mut drawn);
     };
-    lay(-HALF, -24.0, 0.0, Matter::Paving);
+    lay(-HALF, -27.0, -1.5, Matter::Water);
+    lay(-27.0, -24.0, 0.0, Matter::Paving);
     lay(-24.0, -16.0, -0.12, Matter::Asphalt);
     lay(-16.0, HALF, 0.0, Matter::Paving);
     // The front of the house, seen from the west.

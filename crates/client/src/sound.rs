@@ -532,6 +532,7 @@ impl Voice<'_, '_, '_> {
                 self.of(who, &sounds.steps[footing(on)], loud, 7.0);
             }
             Stirred::Slid(_) => self.of(who, &sounds.slide, 0.3, 7.0),
+            Stirred::Boosted => self.of(who, &sounds.slide, 0.16, 7.0),
         }
     }
 

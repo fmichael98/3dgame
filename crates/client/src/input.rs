@@ -11,6 +11,7 @@ use crate::config::{Choices, ClientConfig};
 use crate::flow::{Asked, Paused, Screen, Session, Step};
 use crate::menu;
 use crate::night::Torch;
+use crate::spyglass::Spyglass;
 
 /// Radians turned per pixel the mouse moves.
 const MOUSE_TURN: f32 = 0.0019;
@@ -59,6 +60,7 @@ fn play(
     paused: Res<Paused>,
     session: Res<Session>,
     choices: Res<Choices>,
+    spyglass: Res<Spyglass>,
     mut asked: ResMut<Asked>,
     mut torch: ResMut<Torch>,
 ) {
@@ -75,15 +77,19 @@ fn play(
     held.moves.forward = push(KeyCode::KeyW, KeyCode::KeyS);
     held.moves.strafe = push(KeyCode::KeyD, KeyCode::KeyA);
     held.moves.sprint = keys.pressed(KeyCode::ShiftLeft);
-    held.moves.crouch = keys.any_pressed([KeyCode::ControlLeft, KeyCode::KeyC]);
+    held.moves.boost = keys.pressed(KeyCode::Space);
+    held.moves.crouch = keys.pressed(KeyCode::ControlLeft);
     held.hands.trigger = mouse.pressed(MouseButton::Left);
     held.hands.aim = mouse.pressed(MouseButton::Right);
 
-    let slower = lerp(1.0, AIMED_TURN, session.0.arms().aim()) * choices.0.mouse.get();
+    let slower = lerp(1.0, AIMED_TURN, session.0.arms().aim()) * choices.0.mouse.get()
+        / spyglass.magnifies();
     let pressed = &mut asked.pressed;
     pressed.moves.turn -= motion.delta.x * MOUSE_TURN * slower;
     pressed.moves.tilt -= motion.delta.y * MOUSE_TURN * slower;
     pressed.moves.jump |= keys.just_pressed(KeyCode::Space);
+    // Pressed twice before a step, it is as if it were not.
+    pressed.moves.ghost ^= keys.just_pressed(KeyCode::KeyV);
     pressed.hands.trigger |= mouse.just_pressed(MouseButton::Left);
     pressed.hands.reload |= keys.just_pressed(KeyCode::KeyR);
     pressed.start |= keys.just_pressed(KeyCode::KeyE);

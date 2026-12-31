@@ -1,9 +1,13 @@
 //! The gun in the hands: where it is held, how it follows the body, kicks,
 //! and is reloaded. It only shows what the game says.
 //!
-//! It hangs from the camera, drawn [`SMALL`] times its size and as much
+//! Gun and hands are read from `assets/armi`, made by `scripts/armi.py`. It
+//! hangs from the camera, drawn [`SMALL`] times its size and as much
 //! closer: it looks the same and does not enter the walls.
 
+use bevy::asset::LoadState;
+use bevy::gltf::{Gltf, GltfMaterial, GltfMesh};
+use bevy::image::{ImageSampler, ImageSamplerDescriptor};
 use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::prelude::*;
 use game_app::domain::body::Gait;
@@ -17,6 +21,7 @@ use crate::config::{Choices, Hour};
 use crate::flow::{Asked, Happened, Screen, Seen, Session, Step};
 use crate::models::{self, Finish};
 use crate::scene;
+use crate::spyglass::Spyglass;
 
 /// See the [module docs](self).
 pub const SMALL: f32 = 0.25;
@@ -25,6 +30,21 @@ const SHADE: f32 = 0.3;
 /// Its colours at night, when it would be a black hole in the picture.
 const NIGHT: f32 = 1.9;
 
+/// The files of the guns, and what was found in them.
+#[derive(Resource, Debug)]
+struct Arsenal {
+    files: [Handle<Gltf>; Gun::ALL.len()],
+    ready: Option<[Ware; Gun::ALL.len()]>,
+}
+
+/// A gun with the hands around it, and its magazine.
+#[derive(Debug, Clone)]
+struct Ware {
+    body: Handle<Mesh>,
+    magazine: Handle<Mesh>,
+    look: Handle<StandardMaterial>,
+}
+
 /// What holds the gun.
 #[derive(Component, Debug)]
 struct Held(Gun);
@@ -32,18 +52,6 @@ struct Held(Gun);
 /// The magazine of a gun.
 #[derive(Component, Debug)]
 struct Magazine(Gun);
-
-/// The measures of the guns, for who must know where things are.
-#[derive(Resource, Debug, Clone, Copy)]
-pub struct Measures([Measure; Gun::ALL.len()]);
-
-#[derive(Debug, Clone, Copy)]
-struct Measure {
-    sight: f32,
-    muzzle: Vec3,
-    hip: Vec3,
-    aimed: f32,
-}
 
 /// Movements that are only seen: they come and go by themselves.
 #[derive(Resource, Debug, Default)]
@@ -66,8 +74,9 @@ struct Liveliness {
 /// it as stripes. It asks the city whether the sun reaches the eyes instead.
 #[derive(Resource, Debug)]
 struct Looks {
-    parts: Vec<(Handle<StandardMaterial>, LinearRgba)>,
+    parts: [Handle<StandardMaterial>; Gun::ALL.len()],
     dot: Handle<StandardMaterial>,
+    lens: Handle<StandardMaterial>,
     /// What its colours are multiplied by.
     light: f32,
 }
@@ -84,57 +93,169 @@ impl Plugin for GunPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Liveliness>()
             .init_resource::<Muzzle>()
-            .add_systems(OnEnter(Screen::Playing), hang)
+            .add_systems(Startup, fetch)
+            .add_systems(Update, unpack.run_if(not(resource_exists::<Looks>)))
             .add_systems(
                 Update,
-                (feel, hold_the_gun, change, light_up)
+                (
+                    hang.run_if(not(any_with_component::<Held>)),
+                    feel,
+                    hold_the_gun,
+                    change,
+                    light_up,
+                )
                     .chain()
                     .in_set(Step::View)
                     .after(scene::look)
-                    .run_if(in_state(Screen::Playing)),
+                    .run_if(in_state(Screen::Playing))
+                    .run_if(resource_exists::<Looks>),
             );
     }
 }
 
+fn fetch(mut commands: Commands, assets: Res<AssetServer>) {
+    commands.insert_resource(Arsenal {
+        files: Gun::ALL.map(|gun| {
+            assets.load(match gun {
+                Gun::Corso => "armi/corso.glb",
+                Gun::Pigna => "armi/pigna.glb",
+            })
+        }),
+        ready: None,
+    });
+}
+
+/// Once the files are read: what they hold, dressed for this game.
+fn unpack(
+    mut arsenal: ResMut<Arsenal>,
+    assets: Res<AssetServer>,
+    files: Res<Assets<Gltf>>,
+    forms: Res<Assets<GltfMesh>>,
+    paints: Res<Assets<GltfMaterial>>,
+    mut pictures: ResMut<Assets<Image>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut commands: Commands,
+    mut told: Local<bool>,
+) {
+    let mut wares = Vec::new();
+    for file in &arsenal.files {
+        if let LoadState::Failed(problem) = assets.load_state(file)
+            && !*told
+        {
+            *told = true;
+            error!("the hands will be empty: {problem}");
+        }
+        if !assets.is_loaded_with_dependencies(file) {
+            return;
+        }
+        let Some(read) = files.get(file) else { return };
+        let part = |name: &str| {
+            let form = forms.get(read.named_meshes.get(name)?)?;
+            form.primitives.first()
+        };
+        let (Some(body), Some(magazine)) = (part("CORPO"), part("CARICATORE")) else {
+            if !*told {
+                *told = true;
+                error!("the hands will be empty: a file has no CORPO or CARICATORE");
+            }
+            return;
+        };
+        let paint = body.material.as_ref().and_then(|paint| paints.get(paint));
+        let Some(paint) = paint else { return };
+        let sheets = [
+            &paint.base_color_texture,
+            &paint.metallic_roughness_texture,
+            &paint.normal_map_texture,
+        ];
+        for sheet in sheets.into_iter().flatten() {
+            if let Some(mut picture) = pictures.get_mut(sheet) {
+                add_smaller_copies(&mut picture);
+            }
+        }
+        wares.push(Ware {
+            body: body.mesh.clone(),
+            magazine: magazine.mesh.clone(),
+            look: materials.add(StandardMaterial {
+                base_color_texture: paint.base_color_texture.clone(),
+                metallic_roughness_texture: paint.metallic_roughness_texture.clone(),
+                normal_map_texture: paint.normal_map_texture.clone(),
+                metallic: 1.0,
+                perceptual_roughness: 1.0,
+                ..default()
+            }),
+        });
+    }
+    let Ok(wares) = <[Ware; Gun::ALL.len()]>::try_from(wares) else {
+        return;
+    };
+    commands.insert_resource(Looks {
+        parts: wares.each_ref().map(|ware| ware.look.clone()),
+        dot: materials.add(Finish::Dot.material()),
+        lens: materials.add(Finish::Lens.material()),
+        light: 1.0,
+    });
+    arsenal.ready = Some(wares);
+}
+
+/// The engine makes no smaller copies of what comes from a file, and without
+/// them the gun shimmers when it moves.
+fn add_smaller_copies(picture: &mut Image) {
+    let side = picture.width() as usize;
+    let whole = side.is_power_of_two() && picture.height() as usize == side;
+    let Some(data) = picture.data.as_mut() else {
+        return;
+    };
+    if !whole || data.len() != side * side * 4 {
+        return;
+    }
+    let (mut start, mut side, mut levels) = (0, side, 1);
+    while side > 1 {
+        let half = side / 2;
+        let mut level = Vec::with_capacity(half * half * 4);
+        for at in 0..half * half {
+            let (x, y) = (at % half * 2, at / half * 2);
+            for channel in 0..4 {
+                let of = |dx: usize, dy: usize| {
+                    u16::from(data[start + ((y + dy) * side + x + dx) * 4 + channel])
+                };
+                level.push(((of(0, 0) + of(1, 0) + of(0, 1) + of(1, 1) + 2) / 4) as u8);
+            }
+        }
+        start += side * side * 4;
+        data.extend(level);
+        (side, levels) = (half, levels + 1);
+    }
+    picture.texture_descriptor.mip_level_count = levels;
+    picture.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        anisotropy_clamp: 8,
+        ..ImageSamplerDescriptor::linear()
+    });
+}
+
 fn hang(
     mut commands: Commands,
+    arsenal: Res<Arsenal>,
+    looks: Res<Looks>,
     camera: Single<Entity, With<scene::Camera>>,
     mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    let looks = Finish::ALL.map(|finish| (finish, materials.add(finish.material())));
-    let look = |finish: Finish| {
-        looks
-            .iter()
-            .find(|(of, _)| *of == finish)
-            .map(|(_, look)| look.clone())
-            .unwrap_or_default()
-    };
-    let measures = Gun::ALL.map(|gun| {
-        let model = models::model(gun);
-        let measure = Measure {
-            sight: model.sight,
-            muzzle: model.muzzle,
-            hip: model.hip,
-            aimed: model.aimed,
-        };
-        let mut dress = |shape: models::Shape, finish: Finish| {
-            (
-                Mesh3d(meshes.add(shape.mesh())),
-                MeshMaterial3d(look(finish)),
-                NotShadowCaster,
-                NotShadowReceiver,
-            )
-        };
-        let body: Vec<_> = model
-            .body
+    let Some(wares) = &arsenal.ready else { return };
+    let alone = || (NotShadowCaster, NotShadowReceiver);
+    for (gun, ware) in Gun::ALL.into_iter().zip(wares) {
+        let look = MeshMaterial3d(ware.look.clone());
+        let glass: Vec<_> = models::glass(gun)
             .into_iter()
-            .map(|(finish, shape)| dress(shape, finish))
-            .collect();
-        let magazine: Vec<_> = model
-            .magazine
-            .into_iter()
-            .map(|(finish, shape)| dress(shape, finish))
+            .map(|(finish, shape)| {
+                let look = match finish {
+                    Finish::Dot => &looks.dot,
+                    _ => &looks.lens,
+                };
+                (
+                    Mesh3d(meshes.add(shape.mesh())),
+                    MeshMaterial3d(look.clone()),
+                    alone(),
+                )
+            })
             .collect();
         commands.entity(*camera).with_children(|camera| {
             camera
@@ -145,29 +266,20 @@ fn hang(
                     Visibility::Hidden,
                 ))
                 .with_children(|held| {
-                    for part in body {
+                    held.spawn((Mesh3d(ware.body.clone()), look.clone(), alone()));
+                    held.spawn((
+                        Magazine(gun),
+                        Mesh3d(ware.magazine.clone()),
+                        look,
+                        alone(),
+                        Transform::default(),
+                    ));
+                    for part in glass {
                         held.spawn(part);
                     }
-                    held.spawn((Magazine(gun), Transform::default(), Visibility::Inherited))
-                        .with_children(|holder| {
-                            for part in magazine {
-                                holder.spawn(part);
-                            }
-                        });
                 });
         });
-        measure
-    });
-    commands.insert_resource(Measures(measures));
-    let lit = looks.iter().filter_map(|(finish, look)| {
-        let colour = materials.get(look)?.base_color.to_linear();
-        (!matches!(finish, Finish::Dot | Finish::Lens)).then(|| (look.clone(), colour))
-    });
-    commands.insert_resource(Looks {
-        parts: lit.collect(),
-        dot: look(Finish::Dot),
-        light: 1.0,
-    });
+    }
 }
 
 /// In the shade the gun is dark; the red dot is seen only behind the sight.
@@ -195,16 +307,9 @@ fn light_up(
     }
     if (looks.light - before).abs() > f32::EPSILON {
         let light = looks.light;
-        for (part, colour) in &looks.parts {
+        for part in &looks.parts {
             if let Some(mut material) = materials.get_mut(part) {
-                let LinearRgba {
-                    red,
-                    green,
-                    blue,
-                    alpha,
-                } = *colour;
-                material.base_color =
-                    Color::linear_rgba(red * light, green * light, blue * light, alpha);
+                material.base_color = Color::linear_rgb(light, light, light);
             }
         }
     }
@@ -249,7 +354,9 @@ fn feel(
         0.0
     };
     alive.pace = towards(alive.pace, pace, 8.0);
-    alive.swing += seconds * (4.0 + body.speed() * 1.35) * f32::from(u8::from(pace > 0.02));
+    // By the metres walked: a step every two and a half, longer when running.
+    let step = 2.0 + body.speed() * 0.1;
+    alive.swing += seconds * body.speed() / step * core::f32::consts::PI;
 }
 
 /// How far a change of magazine has come, from 0 to 1; 0 when there is none.
@@ -275,7 +382,6 @@ fn hold_the_gun(
     session: Res<Session>,
     seen: Res<Seen>,
     alive: Res<Liveliness>,
-    measures: Res<Measures>,
     time: Res<Time<Fixed>>,
     camera: Single<&Transform, (With<scene::Camera>, Without<Held>, Without<Magazine>)>,
     mut held: Query<(&Held, &mut Transform), Without<Magazine>>,
@@ -284,7 +390,7 @@ fn hold_the_gun(
 ) {
     let arms = session.0.arms();
     let gun = arms.held();
-    let measure = measures.0[gun as usize];
+    let measure = models::measure(gun);
     let aim = seen.between(time.overstep_fraction()).aim;
     let aim = aim * aim * (3.0 - 2.0 * aim);
     let loose = 1.0 - aim * 0.92;
@@ -292,8 +398,10 @@ fn hold_the_gun(
     let hip = measure.hip;
     let eye = Vec3::new(0.0, -measure.sight, measure.aimed);
     let mut place = hip.lerp(eye, aim);
-    let swing = Vec2::new(alive.swing.sin(), (alive.swing * 2.0).sin().abs() - 0.5) * alive.pace;
-    place += Vec3::new(swing.x * 0.011, swing.y * 0.009, 0.0) * loose;
+    // A side to side for every two steps, an up and down for each: round,
+    // without the jolt of a bounce.
+    let swing = Vec2::new(alive.swing.sin(), -(alive.swing * 2.0).cos() * 0.5) * alive.pace;
+    place += Vec3::new(swing.x * 0.009, swing.y * 0.006, 0.0) * loose;
     place += Vec3::new(alive.sway.x * 0.35, -alive.sway.y * 0.35, 0.0) * loose;
     place.z += alive.kick * if aim > 0.5 { 0.022 } else { 0.035 };
 
@@ -337,10 +445,14 @@ fn hold_the_gun(
 }
 
 /// Shows only the gun in the hands, and none to who is down.
-fn change(session: Res<Session>, mut held: Query<(&Held, &mut Visibility)>) {
+fn change(
+    session: Res<Session>,
+    spyglass: Res<Spyglass>,
+    mut held: Query<(&Held, &mut Visibility)>,
+) {
     let me = session.0.player();
     for (Held(of), mut visibility) in &mut held {
-        let shown = me.is_up() && *of == me.arms().held();
+        let shown = me.is_up() && !spyglass.is_up() && *of == me.arms().held();
         visibility.set_if_neq(if shown {
             Visibility::Inherited
         } else {
@@ -351,7 +463,33 @@ fn change(session: Res<Session>, mut held: Query<(&Held, &mut Visibility)>) {
 
 #[cfg(test)]
 mod tests {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+
     use super::*;
+
+    #[test]
+    fn a_picture_gets_its_smaller_copies_once() {
+        let size = Extent3d {
+            width: 4,
+            height: 4,
+            depth_or_array_layers: 1,
+        };
+        let mut picture = Image::new_fill(
+            size,
+            TextureDimension::D2,
+            &[10, 20, 30, 255],
+            TextureFormat::Rgba8Unorm,
+            RenderAssetUsages::default(),
+        );
+        for _ in 0..2 {
+            add_smaller_copies(&mut picture);
+            assert_eq!(picture.texture_descriptor.mip_level_count, 3);
+            let data = picture.data.as_ref().map_or(&[][..], |data| data);
+            assert_eq!(data.len(), (16 + 4 + 1) * 4);
+            assert_eq!(data[80..], [10, 20, 30, 255]);
+        }
+    }
 
     #[test]
     fn a_hump_is_flat_outside_and_full_inside() {

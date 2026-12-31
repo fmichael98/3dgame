@@ -3,6 +3,7 @@
 
 use glam::{Vec2, Vec3};
 
+use crate::body::Body;
 use crate::math::to_world;
 use crate::matter::Matter;
 use crate::solid::{Ray, Solid};
@@ -11,6 +12,10 @@ use crate::walkable::{Stature, Support, Walkable};
 /// Carriageways are drawn this much lower than the ground of the data, at
 /// most (the map says 12 cm): so far down we look for the drawn asphalt.
 const DEEPEST_ROAD: f32 = 0.2;
+/// How far under the ground of the data water is looked for.
+const DEEPEST_WATER: f32 = 15.0;
+/// How much of who stands in it is under water.
+const WADING: f32 = 1.2;
 
 /// What a place is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -114,11 +119,31 @@ impl World {
                 height: ground,
                 matter: hit.matter,
             },
-            None => Footing {
+            None => self.in_the_water(at, ground).unwrap_or(Footing {
                 height: ground,
                 matter: Matter::Other,
-            },
+            }),
         }
+    }
+
+    /// The data go straight over rivers, as if frozen: where only water is
+    /// drawn, one is in it up to the chest.
+    fn in_the_water(&self, at: Vec2, ground: f32) -> Option<Footing> {
+        let down = Ray::new(to_world(at, ground), -Vec3::Y)?;
+        let hit = self.solid.first_hit(&down, DEEPEST_WATER)?;
+        (hit.matter == Matter::Water).then_some(Footing {
+            height: hit.point.y - WADING,
+            matter: Matter::Water,
+        })
+    }
+
+    /// Whether somebody has fallen in a river, and cannot get out.
+    pub fn is_sunk(&self, body: &Body) -> bool {
+        let ground = self.walkable.terrain().height_at(body.at());
+        // Cheap first: nearly everybody is on the ground.
+        !body.is_airborne()
+            && body.feet() < ground - WADING / 2.0
+            && self.footing(body.at(), body.feet()).matter == Matter::Water
     }
 
     /// Whether a body can be put down here: on a free square, with room.
@@ -161,6 +186,14 @@ mod tests {
         assert_eq!((square.height, square.matter), (0.0, Matter::Paving));
         let step = world.footing(fixtures::STEPS_AT, 0.0);
         assert_eq!((step.height, step.matter), (0.25, Matter::Stone));
+    }
+
+    #[test]
+    fn a_river_is_not_walked_on() {
+        let world = fixtures::world();
+        let pond = world.footing(fixtures::POND_AT, 0.0);
+        assert_eq!(pond.matter, Matter::Water);
+        assert!((pond.height + 2.7).abs() < 1e-4, "{}", pond.height);
     }
 
     #[test]

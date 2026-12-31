@@ -41,6 +41,7 @@ bevy = { version = "0.20.1", default-features = false, features = [
     "ui",
     "audio",
     "wav",
+    "jpeg",
     "bevy_post_process",
     "bevy_anti_alias",
 ] }

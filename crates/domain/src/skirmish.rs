@@ -3,13 +3,15 @@
 //! time is over. The first fighter is the person who plays; the others have
 //! a [`Mind`].
 
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 use thiserror::Error;
 
 use crate::body::{Moves, RADIUS, TALL};
 use crate::event::{Event, MatchEvent, PLAYER, Struck, Who};
 use crate::fighter::{Fighter, Zone};
-use crate::math::yaw_towards;
+use alloc::sync::Arc;
+
+use crate::math::{TAU, facing, sin_cos, to_world, yaw_towards};
 use crate::mind::{self, Level, Mind, View};
 use crate::nav::{Footpaths, Spot};
 use crate::rng::DetRng;
@@ -34,6 +36,9 @@ const HEARD_WITHIN: f32 = 60.0;
 const FEWEST_SPOTS: usize = 400;
 /// With this many the match is a good one.
 const ROOMY: usize = 2_500;
+/// How far one looks before choosing where to look, in metres.
+const OUTLOOK: f32 = 45.0;
+
 /// The most fighters in a match.
 pub const MOST: usize = 12;
 
@@ -47,11 +52,23 @@ pub enum Format {
     Sides,
 }
 
+/// Where a match is played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Field {
+    /// Around a place, [`ARENA`] metres from it.
+    #[default]
+    Square,
+    /// The whole city: the fight goes where the player goes.
+    City,
+}
+
 /// How a match is played.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rules {
     /// Who fights whom.
     pub format: Format,
+    /// Where.
+    pub field: Field,
     /// How many fighters, the player included: from 2 to [`MOST`].
     pub fighters: usize,
     /// How good the others are.
@@ -71,6 +88,7 @@ impl Rules {
         };
         Self {
             format,
+            field: Field::Square,
             fighters,
             level,
             goal,
@@ -120,7 +138,7 @@ pub fn has_room(world: &World, place: &Place) -> bool {
 #[derive(Debug, Clone)]
 pub struct Skirmish {
     rules: Rules,
-    paths: Footpaths,
+    paths: Arc<Footpaths>,
     middle: Vec2,
     fighters: Vec<Fighter>,
     /// One for each fighter but the player.
@@ -148,6 +166,35 @@ impl Skirmish {
         if paths.spots().len() < FEWEST_SPOTS {
             return Err(SkirmishError::TooNarrow(place.name.clone()));
         }
+        let rules = Rules {
+            field: Field::Square,
+            ..rules
+        };
+        Ok(Self::on(world, Arc::new(paths), middle, rules, seed))
+    }
+
+    /// A match in the whole city, on paths walked before
+    /// ([`Footpaths::everywhere`]): it begins at one of its places.
+    pub fn across(world: &World, paths: Arc<Footpaths>, rules: Rules, seed: u64) -> Self {
+        let mut rng = DetRng::new(seed ^ 0x5EED_C17A);
+        let reached: Vec<Vec2> = world
+            .places()
+            .iter()
+            .filter_map(|place| Some(paths.at(paths.near(place.at)?)))
+            .collect();
+        let middle = rng
+            .below(reached.len())
+            .and_then(|pick| reached.get(pick).copied())
+            .or_else(|| paths.any(&mut rng).map(|spot| paths.at(spot)))
+            .unwrap_or_default();
+        let rules = Rules {
+            field: Field::City,
+            ..rules
+        };
+        Self::on(world, paths, middle, rules, seed)
+    }
+
+    fn on(world: &World, paths: Arc<Footpaths>, middle: Vec2, rules: Rules, seed: u64) -> Self {
         let mut rng = DetRng::new(seed);
         let count = rules.fighters.clamp(2, MOST);
         let sides = (0..count)
@@ -187,7 +234,7 @@ impl Skirmish {
             rng,
         };
         game.line_up(world);
-        Ok(game)
+        game
     }
 
     /// The same match from the beginning.
@@ -267,6 +314,19 @@ impl Skirmish {
 
     // --- places ----------------------------------------------------------
 
+    /// A point to put somebody at: anywhere in a square; in the city, not
+    /// far from where things happen.
+    fn candidate(&mut self, around: Vec2) -> Option<Spot> {
+        match self.rules.field {
+            Field::Square => self.paths.any(&mut self.rng),
+            Field::City => {
+                let (sin, cos) = sin_cos(self.rng.between(0.0, TAU));
+                let far = self.rng.between(30.0, 120.0);
+                self.paths.near(around + Vec2::new(cos, sin) * far)
+            }
+        }
+    }
+
     /// Everybody at their first place, far from the others.
     fn line_up(&mut self, world: &World) {
         let mut taken: Vec<(Vec2, u8)> = Vec::new();
@@ -274,8 +334,8 @@ impl Skirmish {
             let side = self.side(who);
             let mut best: Option<(f32, Spot)> = None;
             for _ in 0..40 {
-                let Some(spot) = self.paths.any(&mut self.rng) else {
-                    break;
+                let Some(spot) = self.candidate(self.middle) else {
+                    continue;
                 };
                 let at = self.paths.at(spot);
                 let price: f32 = taken
@@ -304,9 +364,11 @@ impl Skirmish {
     /// Somebody comes back where no foe sees, near none.
     fn bring_back(&mut self, world: &World, who: Who) {
         let mut best: Option<(f32, Spot)> = None;
+        // In the city one comes back around the player, who is the match.
+        let around = self.fighters[PLAYER].body().at();
         for _ in 0..24 {
-            let Some(spot) = self.paths.any(&mut self.rng) else {
-                return;
+            let Some(spot) = self.candidate(around) else {
+                continue;
             };
             let at = self.paths.at(spot);
             let mut worth = 0.0_f32;
@@ -337,9 +399,29 @@ impl Skirmish {
         }
     }
 
+    /// Where one looks on arriving: where there is most to see, and rather
+    /// towards the middle than away from it. Never at a door.
+    fn outlook(&self, world: &World, at: Vec2) -> f32 {
+        let towards = yaw_towards(self.middle - at);
+        let ground = world.walkable().top_support(at).height();
+        let eye = to_world(at, ground + 1.6);
+        let worth = |yaw: f32| {
+            let ahead = facing(yaw);
+            let open = Ray::new(eye, Vec3::new(ahead.x, 0.0, -ahead.y))
+                .and_then(|ray| world.solid().first_hit(&ray, OUTLOOK))
+                .map_or(OUTLOOK, |hit| hit.distance);
+            open + 12.0 * ahead.dot(facing(towards))
+        };
+        (0..16)
+            .map(|turn| towards + turn as f32 * TAU / 16.0)
+            .map(|yaw| (worth(yaw), yaw))
+            .reduce(|best, one| if one.0 > best.0 { one } else { best })
+            .map_or(towards, |(_, yaw)| yaw)
+    }
+
     fn put(&mut self, world: &World, who: Who, spot: Spot) {
         let at = self.paths.at(spot);
-        let yaw = yaw_towards(self.middle - at);
+        let yaw = self.outlook(world, at);
         if let Some(fighter) = self.fighters.get_mut(who) {
             fighter.come_back(world, at, yaw);
         }
@@ -377,6 +459,7 @@ impl Skirmish {
         }
         if running {
             self.watch_the_edge(events);
+            self.watch_the_water(world, events);
         }
         for who in 0..self.fighters.len() {
             if self.fighters[who].rest() && self.phase != Phase::Over {
@@ -426,6 +509,7 @@ impl Skirmish {
                     sides: &self.sides,
                     me,
                     now: self.now,
+                    wide: self.rules.field == Field::City,
                 })
             };
             let gun = self.guns[me];
@@ -520,6 +604,7 @@ impl Skirmish {
                     sides: &self.sides,
                     me,
                     now: self.now,
+                    wide: self.rules.field == Field::City,
                 };
                 mind.hear(&view, at);
             }
@@ -528,9 +613,21 @@ impl Skirmish {
     }
 
     /// The player comes back inside, or goes down.
+    /// Who falls in a river does not come out.
+    fn watch_the_water(&mut self, world: &World, events: &mut Vec<Event>) {
+        for who in 0..self.fighters.len() {
+            let one = &self.fighters[who];
+            if one.is_up() && world.is_sunk(one.body()) {
+                let gun = one.arms().held();
+                self.hurt((who, f32::MAX, Zone::Trunk), who, gun, events);
+            }
+        }
+    }
+
     fn watch_the_edge(&mut self, events: &mut Vec<Event>) {
         let player = &self.fighters[PLAYER];
-        let out = player.body().at().distance(self.middle) > ARENA + 6.0;
+        let fenced = self.rules.field == Field::Square && !player.body().is_ghost();
+        let out = fenced && player.body().at().distance(self.middle) > ARENA + 6.0;
         if !out || !player.is_up() {
             self.leave = PATIENCE;
         } else if let Some(left) = self.leave.less_one() {
@@ -613,6 +710,32 @@ mod tests {
     }
 
     #[test]
+    fn in_the_city_the_match_is_around_the_player() {
+        let world = fixtures::world();
+        let paths = Arc::new(Footpaths::everywhere(&world, Vec2::ZERO));
+        let rules = Rules::usual(Format::Everyone, Level::Normal);
+        let mut game = Skirmish::across(&world, paths, rules, 6);
+        assert_eq!(game.rules().field, Field::City);
+        let events = play(&mut game, &world, 60);
+        assert!(downs(&events) >= 3, "{} in a minute", downs(&events));
+        // No edge to leave.
+        game.middle = Vec2::new(900.0, 0.0);
+        play(&mut game, &world, 12);
+        assert_eq!(game.leave(), None);
+    }
+
+    #[test]
+    fn nobody_arrives_looking_at_a_wall() {
+        let (world, game) = game(Format::Everyone, Level::Normal, 4);
+        // Two metres from the front of the house, the middle beyond it.
+        let mut game = game;
+        game.middle = Vec2::new(25.0, 0.0);
+        let at = Vec2::new(8.0, 0.0);
+        let ahead = facing(game.outlook(&world, at));
+        assert!(ahead.x < 0.3, "{ahead}");
+    }
+
+    #[test]
     fn nobody_shoots_their_own_side() {
         let (world, mut game) = game(Format::Sides, Level::Hard, 8);
         let mut some = 0;
@@ -638,6 +761,39 @@ mod tests {
         play(&mut game, &world, 2);
         let after: Vec<Vec2> = game.fighters().iter().map(|one| one.body().at()).collect();
         assert_eq!(before, after);
+    }
+
+    /// How long one who stands still in the open lasts against one of them,
+    /// in seconds, on the average.
+    fn lasts(level: Level) -> f32 {
+        let seeds = 24;
+        let total: u32 = (0..seeds)
+            .map(|seed| {
+                let (world, mut game) = game(Format::Everyone, level, seed);
+                game.fighters.truncate(2);
+                game.phase = Phase::Running(Ticks(120 * TICK_RATE));
+                let mut steps = 0;
+                // Seen from in front, at eighteen metres.
+                game.fighters[PLAYER] = Fighter::new(&world, Vec2::ZERO, 0.0, seed);
+                let there = Vec2::new(0.0, -18.0);
+                game.fighters[1] = Fighter::new(&world, there, 0.0, seed);
+                game.minds.truncate(1);
+                while game.tallies[PLAYER].falls == 0 && steps < 60 * TICK_RATE {
+                    game.step(&world, &Moves::default(), Hands::default(), &mut Vec::new());
+                    steps += 1;
+                }
+                steps
+            })
+            .sum();
+        total as f32 / (seeds as u32 * TICK_RATE) as f32
+    }
+
+    #[test]
+    fn an_easy_opponent_leaves_the_time_to_answer() {
+        let [easy, normal, hard] = [Level::Easy, Level::Normal, Level::Hard].map(lasts);
+        println!("easy {easy:.1} s, normal {normal:.1} s, hard {hard:.1} s");
+        assert!(easy > 9.0 && normal > 4.0 && hard > 1.5);
+        assert!(easy > normal && normal > hard);
     }
 
     #[test]
@@ -670,6 +826,18 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, Event::Match(MatchEvent::Down { who: PLAYER, .. })))
         );
+    }
+
+    #[test]
+    fn who_falls_in_the_water_goes_down_and_comes_back() {
+        let (world, mut game) = game(Format::Everyone, Level::Easy, 2);
+        play(&mut game, &world, 4);
+        game.fighters[PLAYER] = Fighter::new(&world, fixtures::POND_AT, 0.0, 1);
+        let falls = game.tallies[PLAYER].falls;
+        play(&mut game, &world, 2);
+        assert_eq!(game.tallies[PLAYER].falls, falls + 1);
+        play(&mut game, &world, 6);
+        assert!(!world.is_sunk(game.fighters[PLAYER].body()));
     }
 
     #[test]
