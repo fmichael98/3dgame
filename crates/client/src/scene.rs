@@ -18,6 +18,7 @@ use game_app::domain::math::lerp;
 use crate::config::{Choices, ClientConfig, Quality};
 use crate::flow::{Asked, Paused, Screen, Seen, Session, Step};
 use crate::look::palette;
+use crate::spyglass::Spyglass;
 
 /// The camera one looks through.
 #[derive(Component, Debug)]
@@ -160,7 +161,7 @@ pub fn look(
     paused: Res<Paused>,
     time: Res<Time<Fixed>>,
     frame: Res<Time>,
-    choices: Res<Choices>,
+    (choices, spyglass): (Res<Choices>, Res<Spyglass>),
     camera: Single<(&mut Transform, &mut Projection), With<Camera>>,
     mut fallen: Local<f32>,
     mut rush: Local<f32>,
@@ -193,6 +194,7 @@ pub fn look(
         let wanted = f32::from(u8::from(running && !paused.0));
         *rush += (wanted - *rush) * (frame.delta_secs() * 6.0).min(1.0);
         let wide = field_of_view(&choices) * (1.0 + RUSH * *rush);
-        lens.fov = lerp(wide, wide * AIMED, part);
+        let seen = lerp(wide, wide * AIMED, part);
+        lens.fov = ((seen / 2.0).tan() / spyglass.magnifies()).atan() * 2.0;
     }
 }

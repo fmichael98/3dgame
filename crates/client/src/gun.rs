@@ -17,6 +17,7 @@ use crate::config::{Choices, Hour};
 use crate::flow::{Asked, Happened, Screen, Seen, Session, Step};
 use crate::models::{self, Finish};
 use crate::scene;
+use crate::spyglass::Spyglass;
 
 /// See the [module docs](self).
 pub const SMALL: f32 = 0.25;
@@ -341,10 +342,14 @@ fn hold_the_gun(
 }
 
 /// Shows only the gun in the hands, and none to who is down.
-fn change(session: Res<Session>, mut held: Query<(&Held, &mut Visibility)>) {
+fn change(
+    session: Res<Session>,
+    spyglass: Res<Spyglass>,
+    mut held: Query<(&Held, &mut Visibility)>,
+) {
     let me = session.0.player();
     for (Held(of), mut visibility) in &mut held {
-        let shown = me.is_up() && *of == me.arms().held();
+        let shown = me.is_up() && !spyglass.is_up() && *of == me.arms().held();
         visibility.set_if_neq(if shown {
             Visibility::Inherited
         } else {

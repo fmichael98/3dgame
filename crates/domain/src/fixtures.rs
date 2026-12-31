@@ -15,6 +15,8 @@ pub const STEPS_AT: Vec2 = Vec2::new(-10.0, 10.0);
 pub const ARCH_AT: Vec2 = Vec2::new(-10.0, -10.0);
 /// On a parapet one metre high.
 pub const PARAPET_AT: Vec2 = Vec2::new(0.0, 15.0);
+/// The middle of a fence two metres and a half high.
+pub const FENCE_AT: Vec2 = Vec2::new(-20.0, -4.0);
 /// In the middle of a road drawn 12 cm lower.
 pub const ROAD_AT: Vec2 = Vec2::new(0.0, -20.0);
 /// Half the side of the yard.
@@ -68,6 +70,7 @@ pub fn yard() -> Walkable {
             ..stretch(ARCH_AT - across, ARCH_AT + across, Vec2::Y, 5.0)
         },
         stretch(PARAPET_AT - across, PARAPET_AT + across, Vec2::Y, 1.0),
+        stretch(FENCE_AT - across, FENCE_AT + across, Vec2::Y, 2.5),
         // The side of the second step, for who comes from the east.
         Obstacle {
             against: Against::Feet,

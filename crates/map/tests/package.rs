@@ -321,7 +321,9 @@ fn a_crowd_walks_the_real_city() {
             let moves = Moves {
                 forward: Axis::clamped(1.0),
                 sprint: rng.unit() < 0.5,
-                jump: rng.unit() < 0.2,
+                jump: rng.unit() < 0.3,
+                boost: rng.unit() < 0.5,
+                crouch: rng.unit() < 0.3,
                 turn: rng.between(-0.7, 0.7),
                 ..Moves::default()
             };

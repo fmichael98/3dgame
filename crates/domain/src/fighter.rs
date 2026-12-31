@@ -199,7 +199,7 @@ impl Fighter {
 
     /// Where a ray meets it, if it is up: how far, and in what zone.
     pub fn met_by(&self, ray: &Ray) -> Option<(f32, Zone)> {
-        if !self.is_up() {
+        if !self.is_up() || self.body.is_ghost() {
             return None;
         }
         let (at, feet, tall) = (self.body.at(), self.body.feet(), self.body.tall());

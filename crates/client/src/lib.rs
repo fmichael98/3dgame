@@ -46,6 +46,7 @@ pub mod night;
 pub mod people;
 pub mod scene;
 pub mod sound;
+pub mod spyglass;
 pub mod targets;
 pub mod text;
 
@@ -101,7 +102,7 @@ pub fn run(source: Box<dyn CitySource>, drawer: Box<dyn Drawer>, config: ClientC
             scene::ScenePlugin,
             night::NightPlugin,
             loading::LoadingPlugin,
-            menu::MenuPlugin,
+            (menu::MenuPlugin, spyglass::SpyglassPlugin),
             input::InputPlugin,
             gun::GunPlugin,
             targets::TargetsPlugin,

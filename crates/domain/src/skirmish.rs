@@ -591,7 +591,7 @@ impl Skirmish {
     /// The player comes back inside, or goes down.
     fn watch_the_edge(&mut self, events: &mut Vec<Event>) {
         let player = &self.fighters[PLAYER];
-        let fenced = self.rules.field == Field::Square;
+        let fenced = self.rules.field == Field::Square && !player.body().is_ghost();
         let out = fenced && player.body().at().distance(self.middle) > ARENA + 6.0;
         if !out || !player.is_up() {
             self.leave = PATIENCE;
@@ -715,6 +715,39 @@ mod tests {
         play(&mut game, &world, 2);
         let after: Vec<Vec2> = game.fighters().iter().map(|one| one.body().at()).collect();
         assert_eq!(before, after);
+    }
+
+    /// How long one who stands still in the open lasts against one of them,
+    /// in seconds, on the average.
+    fn lasts(level: Level) -> f32 {
+        let seeds = 24;
+        let total: u32 = (0..seeds)
+            .map(|seed| {
+                let (world, mut game) = game(Format::Everyone, level, seed);
+                game.fighters.truncate(2);
+                game.phase = Phase::Running(Ticks(120 * TICK_RATE));
+                let mut steps = 0;
+                // Seen from in front, at eighteen metres.
+                game.fighters[PLAYER] = Fighter::new(&world, Vec2::ZERO, 0.0, seed);
+                let there = Vec2::new(0.0, -18.0);
+                game.fighters[1] = Fighter::new(&world, there, 0.0, seed);
+                game.minds.truncate(1);
+                while game.tallies[PLAYER].falls == 0 && steps < 60 * TICK_RATE {
+                    game.step(&world, &Moves::default(), Hands::default(), &mut Vec::new());
+                    steps += 1;
+                }
+                steps
+            })
+            .sum();
+        total as f32 / (seeds as u32 * TICK_RATE) as f32
+    }
+
+    #[test]
+    fn an_easy_opponent_leaves_the_time_to_answer() {
+        let [easy, normal, hard] = [Level::Easy, Level::Normal, Level::Hard].map(lasts);
+        println!("easy {easy:.1} s, normal {normal:.1} s, hard {hard:.1} s");
+        assert!(easy > 9.0 && normal > 4.0 && hard > 1.5);
+        assert!(easy > normal && normal > hard);
     }
 
     #[test]

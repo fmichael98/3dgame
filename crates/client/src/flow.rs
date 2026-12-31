@@ -84,6 +84,7 @@ impl Asked {
         input.moves.turn = pressed.moves.turn;
         input.moves.tilt = pressed.moves.tilt;
         input.moves.jump |= pressed.moves.jump;
+        input.moves.ghost = pressed.moves.ghost;
         input.hands.trigger |= pressed.hands.trigger;
         input.hands.reload |= pressed.hands.reload;
         input.hands.take = pressed.hands.take;

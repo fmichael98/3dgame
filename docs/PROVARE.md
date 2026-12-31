@@ -23,7 +23,9 @@ Ogni partita dura al massimo cinque minuti. Il luogo si sceglie dal menu: piazza
 | W A S D | muoversi |
 | Maiusc | correre |
 | Spazio | saltare; tenuto premuto, un balzo più alto |
-| Ctrl (o C) | abbassarsi; in corsa, scivolare |
+| Ctrl | abbassarsi; in corsa, scivolare; in salto, tirare su le gambe e scavalcare |
+| C | cannocchiale, finché si tiene; la rotella cambia l'ingrandimento |
+| V | volo libero attraverso i muri: si va dove si guarda, Spazio sale, Ctrl scende, Maiusc corre. Nessuno ti vede né ti colpisce |
 | Mouse sinistro / destro | sparare / mirare |
 | R | ricaricare |
 | 1, 2, Q | cambiare arma |
