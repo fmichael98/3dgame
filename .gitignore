@@ -1,0 +1,10 @@
+/target
+**/*.rs.bk
+*.pdb
+.DS_Store
+Thumbs.db
+/captures
+# The package of the map: an input of the build, never committed.
+/mappa
+/rimini-mappa*
+/dist
