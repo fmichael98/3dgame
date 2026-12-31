@@ -1,6 +1,9 @@
-//! Every sound of the game, made from numbers when it starts: noise,
-//! filters and falling tones. Nothing recorded, nothing to license; real
-//! recordings can take their place one by one.
+//! Every sound of the game. Each has a name: if `assets/suoni/<name>.wav` is
+//! there it is that one, otherwise it is made from numbers when the game
+//! starts (noise, filters, falling tones). So recordings can take their
+//! place one by one, and the game is never silent without them.
+
+use std::path::Path;
 
 use bevy::audio::{AudioSource, PlaybackMode, Volume};
 use bevy::prelude::*;
@@ -12,6 +15,7 @@ use game_app::domain::target::Part;
 use game_app::domain::weapon::{Gun, Report};
 use game_app::session::{Event, Struck};
 
+use crate::config::ClientConfig;
 use crate::flow::{Happened, Screen, Session, Step};
 
 /// Samples per second.
@@ -246,7 +250,43 @@ fn footstep(rng: &mut DetRng, low: f32, high: f32, thud: f32) -> AudioSource {
         .file(0.5)
 }
 
-fn make(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) {
+/// The recording with this name, if there is one, or the sound made here.
+fn recorded(folder: &Path, name: &str, made: AudioSource) -> AudioSource {
+    match std::fs::read(folder.join(name).with_extension("wav")) {
+        // Anything else would silence the game when it is played.
+        Ok(bytes) if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE") => {
+            AudioSource {
+                bytes: bytes.into(),
+            }
+        }
+        Ok(_) => {
+            warn!("{name}.wav is not a WAV file: the sound made here takes its place");
+            made
+        }
+        Err(_) => made,
+    }
+}
+
+/// The name of the recording of a shot against what breaks this way.
+fn impact_name(breaks: Break) -> &'static str {
+    match breaks {
+        Break::Crumbles => "colpo_intonaco",
+        Break::Chips => "colpo_pietra",
+        Break::Shatters => "colpo_vetro",
+        Break::Splinters => "colpo_legno",
+        Break::Dents => "colpo_ferro",
+        Break::Scatters => "colpo_terra",
+        Break::Yields => "colpo_acqua",
+    }
+}
+
+fn make(
+    mut commands: Commands,
+    config: Res<ClientConfig>,
+    mut sources: ResMut<Assets<AudioSource>>,
+) {
+    let folder = config.assets_dir.join("suoni");
+    let mut add = |name: &str, made: AudioSource| sources.add(recorded(&folder, name, made));
     let rng = &mut DetRng::new(0x50_4E_44);
     let breaks = [
         Break::Crumbles,
@@ -275,28 +315,35 @@ fn make(mut commands: Commands, mut sources: ResMut<Assets<AudioSource>>) {
     let sounds = Sounds {
         shots: Gun::ALL
             .iter()
-            .map(|gun| sources.add(shot(rng, *gun)))
+            .map(|gun| {
+                let name = match gun {
+                    Gun::Corso => "sparo_corso",
+                    Gun::Pigna => "sparo_pigna",
+                };
+                add(name, shot(rng, *gun))
+            })
             .collect(),
-        empty: sources.add(click(rng, 2100.0, 0.6).file(0.5)),
-        magazine_out: sources.add(click(rng, 1200.0, 1.0).file(0.6)),
-        magazine_in: sources.add(click(rng, 800.0, 1.2).file(0.8)),
+        empty: add("vuoto", click(rng, 2100.0, 0.6).file(0.5)),
+        magazine_out: add("caricatore_fuori", click(rng, 1200.0, 1.0).file(0.6)),
+        magazine_in: add("caricatore_dentro", click(rng, 800.0, 1.2).file(0.8)),
         impacts: breaks
             .iter()
-            .map(|breaks| (*breaks, sources.add(impact(rng, *breaks))))
+            .map(|breaks| (*breaks, add(impact_name(*breaks), impact(rng, *breaks))))
             .collect(),
-        steel: sources.add(steel.file(0.8)),
+        steel: add("bersaglio", steel.file(0.8)),
         steps: [
-            sources.add(footstep(rng, 350.0, 3200.0, 0.5)),
-            sources.add(footstep(rng, 120.0, 1300.0, 0.4)),
-            sources.add(footstep(rng, 160.0, 1800.0, 1.0)),
+            add("passo_pietra", footstep(rng, 350.0, 3200.0, 0.5)),
+            add("passo_terra", footstep(rng, 120.0, 1300.0, 0.4)),
+            add("passo_legno", footstep(rng, 160.0, 1800.0, 1.0)),
         ],
-        slide: sources.add(slide.file(0.6)),
-        tick: sources.add(
+        slide: add("scivolata", slide.file(0.6)),
+        tick: add(
+            "battito",
             Wave::silence(0.12)
                 .tone((0.0, 0.03), 1.0, (1500.0, 1500.0))
                 .file(0.6),
         ),
-        bell: sources.add(bell.file(0.7)),
+        bell: add("campana", bell.file(0.7)),
     };
     commands.insert_resource(sounds);
 }
@@ -400,6 +447,19 @@ mod tests {
             .max()
             .unwrap_or(0);
         assert!(loudest > 30_000 && samples.last().is_some_and(|last| last.abs() < 60));
+    }
+
+    #[test]
+    fn a_recording_takes_the_place_of_what_is_made_here() {
+        let folder = std::env::temp_dir().join("3dgame-suoni-prova");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let made = || Wave::silence(0.1).file(1.0);
+        let real = Wave::silence(0.2).file(1.0);
+        std::fs::write(folder.join("vero.wav"), &real.bytes).expect("written");
+        std::fs::write(folder.join("rotto.wav"), b"not a sound").expect("written");
+        assert_eq!(recorded(&folder, "vero", made()).bytes, real.bytes);
+        assert_eq!(recorded(&folder, "rotto", made()).bytes, made().bytes);
+        assert_eq!(recorded(&folder, "manca", made()).bytes, made().bytes);
     }
 
     #[test]

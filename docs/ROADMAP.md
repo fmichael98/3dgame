@@ -17,7 +17,7 @@ request piccola. Finito, si spunta qui nella stessa pull request.
 - [ ] Aggrapparsi: superare muretti fino a 1,2 m tenendo premuto Spazio (`body`)
 - [ ] Impostazioni: sensibilità del mouse, campo visivo, volume, qualità; salvate in un file dell'utente (una porta in `game-app`)
 - [ ] Modelli veri per armi e mani, al posto dei solidi di `models.rs` (decidere la fonte con l'autore: licenza CC0, o fatti apposta; Higgsfield rifiuta le immagini di armi)
-- [ ] Suoni registrati CC0 al posto di quelli calcolati, uno per volta
+- [ ] Suoni veri: basta mettere `assets/suoni/<nome>.wav` (nomi in `sound.rs`), quelli che mancano restano calcolati
 
 ## 3. Prestazioni e luce
 
