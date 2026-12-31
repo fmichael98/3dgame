@@ -131,7 +131,7 @@ impl World {
     fn in_the_water(&self, at: Vec2, ground: f32) -> Option<Footing> {
         let down = Ray::new(to_world(at, ground), -Vec3::Y)?;
         let hit = self.solid.first_hit(&down, DEEPEST_WATER)?;
-        (hit.matter == Matter::Water).then(|| Footing {
+        (hit.matter == Matter::Water).then_some(Footing {
             height: hit.point.y - WADING,
             matter: Matter::Water,
         })
